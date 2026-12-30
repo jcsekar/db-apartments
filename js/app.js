@@ -1924,6 +1924,15 @@
   function renderFlats(el) {
     const p = Calc.computePendingSummary(state.db);
     el.innerHTML = `
+      ${!state.isAdmin ? `
+        <div class="banner banner-info">
+          <div class="banner-body"><strong>Read-Only View:</strong> Unlock <strong>Admin Mode</strong> (default PIN: <code>2026</code>) to edit Owner names, Tenant names, phone numbers, and occupancy status.</div>
+          <div class="banner-actions"><button type="button" class="btn btn-sm btn-primary" id="flatsUnlockBtn">${ICONS.unlock}<span>Unlock Admin to Edit</span></button></div>
+        </div>` : `
+        <div class="banner banner-success">
+          <div class="banner-body"><strong>Admin Edit Mode Active:</strong> Click any flat row or its <strong>Edit</strong> button to update the Owner name, Tenant name, phone numbers, or occupancy.</div>
+          <div class="banner-actions"><button type="button" class="btn btn-sm btn-primary" id="flatsBulkEditBtn">${ICONS.edit}<span>Edit All 8 Flats</span></button></div>
+        </div>`}
       <div class="card">
         <div class="card-header">
           <div>
@@ -1936,19 +1945,19 @@
           <table>
             <thead>
               <tr>
-                <th>Flat No</th>
-                <th>Owner Column</th>
-                <th>Tenant Column</th>
-                <th>Occupancy</th>
-                <th class="text-right">Maint. Pending</th>
-                <th class="text-right">CapEx Pending</th>
-                <th class="text-right">Reimb. Receivable</th>
-                ${state.isAdmin ? '<th class="text-right">Edit</th>' : ''}
+                <th>Flat</th>
+                <th>Owner Name</th>
+                <th>Tenant Name</th>
+                <th>Status</th>
+                <th class="text-right">Maint. Due</th>
+                <th class="text-right">CapEx Due</th>
+                <th class="text-right">Reimb.</th>
+                <th class="text-right">Action</th>
               </tr>
             </thead>
             <tbody>
               ${p.flats.map((f) => `
-                <tr>
+                <tr data-row-flat="${f.flatNo}" style="cursor:pointer;" title="Click to edit ${f.flatNo}">
                   <td><span class="badge badge-neutral" style="font-size:13px;padding:4px 10px;">${f.flatNo}</span></td>
                   <td><div class="cell-main">${esc(f.ownerName)}</div>${f.ownerPhone ? `<div class="cell-sub">${esc(f.ownerPhone)}</div>` : ''}</td>
                   <td>${f.tenantName ? `<div class="cell-main">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : '<span class="muted small">—</span>'}</td>
@@ -1956,7 +1965,9 @@
                   <td class="text-right fw-700 money ${f.maintPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(f.maintPending)}</td>
                   <td class="text-right fw-700 money ${f.capexPending > 0.01 ? 'text-capex' : 'muted'}">${formatINR(f.capexPending)}</td>
                   <td class="text-right fw-700 money ${f.reimbReceivable > 0.01 ? 'text-warn' : 'muted'}">${f.reimbReceivable > 0.01 ? formatINR(f.reimbReceivable) : '—'}</td>
-                  ${state.isAdmin ? `<td class="text-right"><button type="button" class="btn btn-sm" data-edit-flat="${f.flatNo}">${ICONS.edit}<span>Edit</span></button></td>` : ''}
+                  <td class="text-right">
+                    <button type="button" class="btn btn-sm ${state.isAdmin ? 'btn-primary' : ''}" data-edit-flat="${f.flatNo}">${state.isAdmin ? ICONS.edit : ICONS.lock}<span>${state.isAdmin ? 'Edit' : 'Unlock'}</span></button>
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1965,8 +1976,19 @@
       </div>
     `;
 
+    const unlockBtn = document.getElementById('flatsUnlockBtn');
+    if (unlockBtn) unlockBtn.onclick = handleAdminToggle;
+    const bulkBtn = document.getElementById('flatsBulkEditBtn');
+    if (bulkBtn) bulkBtn.onclick = openBulkFlatsModal;
+
     el.querySelectorAll('[data-edit-flat]').forEach((b) => {
-      b.onclick = () => openFlatModal(b.dataset.editFlat);
+      b.onclick = (e) => {
+        e.stopPropagation();
+        openFlatModal(b.dataset.editFlat);
+      };
+    });
+    el.querySelectorAll('[data-row-flat]').forEach((tr) => {
+      tr.onclick = () => openFlatModal(tr.dataset.rowFlat);
     });
   }
 
@@ -1979,36 +2001,111 @@
       bodyHTML: `
         <form id="flatForm" class="form-grid">
           <div class="form-row-2">
-            <div class="field"><label>Owner Name *</label><input type="text" id="flOwner" class="input" value="${esc(f.ownerName)}" required /></div>
-            <div class="field"><label>Owner Phone</label><input type="tel" id="flOwnerPh" class="input" value="${esc(f.ownerPhone || '')}" /></div>
+            <div class="field"><label for="flOwner">Owner Name *</label><input type="text" id="flOwner" class="input" value="${esc(f.ownerName)}" required /></div>
+            <div class="field"><label for="flOwnerPh">Owner Phone</label><input type="tel" id="flOwnerPh" class="input" value="${esc(f.ownerPhone || '')}" /></div>
           </div>
           <div class="field">
-            <label>Occupancy Status</label>
+            <label for="flOcc">Occupancy Status</label>
             <select id="flOcc" class="select">
               <option value="Owner" ${f.occupiedBy !== 'Tenant' ? 'selected' : ''}>Owner Occupied</option>
               <option value="Tenant" ${f.occupiedBy === 'Tenant' ? 'selected' : ''}>Tenant Occupied</option>
             </select>
           </div>
           <div class="form-row-2">
-            <div class="field"><label>Tenant Name</label><input type="text" id="flTenant" class="input" value="${esc(f.tenantName || '')}" placeholder="Leave blank if owner staying" /></div>
-            <div class="field"><label>Tenant Phone</label><input type="tel" id="flTenantPh" class="input" value="${esc(f.tenantPhone || '')}" /></div>
+            <div class="field"><label for="flTenant">Tenant Name</label><input type="text" id="flTenant" class="input" value="${esc(f.tenantName || '')}" placeholder="Leave blank if owner staying" /></div>
+            <div class="field"><label for="flTenantPh">Tenant Phone</label><input type="tel" id="flTenantPh" class="input" value="${esc(f.tenantPhone || '')}" /></div>
           </div>
         </form>
       `,
       footerHTML: `<button type="button" class="btn" id="flCancel">Cancel</button><button type="submit" form="flatForm" class="btn btn-primary">Save Flat</button>`,
       onMount: () => {
+        const occEl = document.getElementById('flOcc');
+        const tenantEl = document.getElementById('flTenant');
+        const tenantPhEl = document.getElementById('flTenantPh');
+        // Auto-set occupancy to Tenant when typing a tenant name
+        tenantEl.oninput = () => {
+          if (tenantEl.value.trim() && occEl.value !== 'Tenant') occEl.value = 'Tenant';
+        };
         document.getElementById('flCancel').onclick = closeModal;
         document.getElementById('flatForm').onsubmit = async (e) => {
           e.preventDefault();
+          const tName = tenantEl.value.trim();
+          const occ = occEl.value;
           f.ownerName = document.getElementById('flOwner').value.trim() || f.flatNo;
           f.ownerPhone = document.getElementById('flOwnerPh').value.trim();
-          f.occupiedBy = document.getElementById('flOcc').value;
-          f.tenantName = document.getElementById('flTenant').value.trim();
-          f.tenantPhone = document.getElementById('flTenantPh').value.trim();
+          f.occupiedBy = occ;
+          f.tenantName = occ === 'Owner' ? '' : tName;
+          f.tenantPhone = occ === 'Owner' ? '' : tenantPhEl.value.trim();
           await saveState(true);
           closeModal();
           render();
           toast(`Flat ${f.flatNo} updated.`, 'success');
+        };
+      }
+    });
+  }
+
+  function openBulkFlatsModal() {
+    if (!requireAdmin()) return;
+    openModal({
+      title: 'Edit All 8 Flats — Owners & Tenants',
+      large: true,
+      bodyHTML: `
+        <form id="bulkFlatsForm">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Flat</th><th>Owner Name</th><th>Owner Phone</th><th>Occupancy</th><th>Tenant Name</th><th>Tenant Phone</th></tr>
+              </thead>
+              <tbody>
+                ${(state.db.flats || []).map((f) => `
+                  <tr>
+                    <td class="fw-800">${f.flatNo}</td>
+                    <td><input type="text" class="input" style="min-width:125px;padding:6px 8px;" data-bf-owner="${f.flatNo}" value="${esc(f.ownerName)}" required /></td>
+                    <td><input type="tel" class="input" style="min-width:105px;padding:6px 8px;" data-bf-oph="${f.flatNo}" value="${esc(f.ownerPhone || '')}" /></td>
+                    <td>
+                      <select class="select" style="min-width:92px;padding:6px 8px;" data-bf-occ="${f.flatNo}">
+                        <option value="Owner" ${f.occupiedBy !== 'Tenant' ? 'selected' : ''}>Owner</option>
+                        <option value="Tenant" ${f.occupiedBy === 'Tenant' ? 'selected' : ''}>Tenant</option>
+                      </select>
+                    </td>
+                    <td><input type="text" class="input" style="min-width:125px;padding:6px 8px;" data-bf-tenant="${f.flatNo}" value="${esc(f.tenantName || '')}" placeholder="If tenant" /></td>
+                    <td><input type="tel" class="input" style="min-width:105px;padding:6px 8px;" data-bf-tph="${f.flatNo}" value="${esc(f.tenantPhone || '')}" /></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </form>
+      `,
+      footerHTML: `<button type="button" class="btn" id="bfCancel">Cancel</button><button type="submit" form="bulkFlatsForm" class="btn btn-primary">Save All 8 Flats</button>`,
+      onMount: (root) => {
+        // Typing a tenant name auto-switches occupancy dropdown to Tenant
+        root.querySelectorAll('[data-bf-tenant]').forEach((inp) => {
+          inp.oninput = () => {
+            const occSel = root.querySelector(`[data-bf-occ="${inp.dataset.bfTenant}"]`);
+            if (inp.value.trim() && occSel) occSel.value = 'Tenant';
+          };
+        });
+        document.getElementById('bfCancel').onclick = closeModal;
+        document.getElementById('bulkFlatsForm').onsubmit = async (e) => {
+          e.preventDefault();
+          (state.db.flats || []).forEach((f) => {
+            const o = root.querySelector(`[data-bf-owner="${f.flatNo}"]`).value.trim();
+            const op = root.querySelector(`[data-bf-oph="${f.flatNo}"]`).value.trim();
+            const occ = root.querySelector(`[data-bf-occ="${f.flatNo}"]`).value;
+            const t = root.querySelector(`[data-bf-tenant="${f.flatNo}"]`).value.trim();
+            const tp = root.querySelector(`[data-bf-tph="${f.flatNo}"]`).value.trim();
+            f.ownerName = o || f.flatNo;
+            f.ownerPhone = op;
+            f.occupiedBy = occ;
+            f.tenantName = occ === 'Owner' ? '' : t;
+            f.tenantPhone = occ === 'Owner' ? '' : tp;
+          });
+          await saveState(true);
+          closeModal();
+          render();
+          toast('All 8 flats updated!', 'success');
         };
       }
     });
