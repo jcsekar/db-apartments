@@ -2630,10 +2630,17 @@
 
     render();
 
-    // Background silent refresh if online & no unsaved local changes
-    if (navigator.onLine && !state.meta.dirty) {
-      refreshOnlineData(true);
+    // Always auto-sync from Google Sheets when refreshed/loaded online
+    if (navigator.onLine) {
+      await refreshOnlineData(true);
     }
+
+    // Also auto-sync when the user switches back to this tab after editing the Sheet
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        refreshOnlineData(true);
+      }
+    });
   }
 
   if (document.readyState === 'loading') {
