@@ -82,7 +82,10 @@
       } else if (!silent) {
         state.meta.lastSyncedAt = new Date().toISOString();
         await Storage.saveMeta(state.meta);
-        toast(`Up to date (${source === 'github-raw' ? 'GitHub Live' : 'App Data'}).`, 'success');
+        const sourceLabel = source === 'gsheets-webapp'
+          ? 'Google Sheet (Web App)'
+          : (source === 'gsheets-public' ? 'Google Sheet (Public)' : 'App Data');
+        toast(`Up to date (${sourceLabel}).`, 'success');
       }
       updateTopIndicators();
     } catch (err) {
@@ -95,34 +98,34 @@
       toast('Unlock Admin mode to publish changes online.', 'warn');
       return;
     }
-    const token = Storage.getSyncToken();
-    if (!token) {
-      toast('Configure your GitHub Sync Token in Settings → Online Sync first.', 'warn');
+    const cfg = Sync.getConfig(state.db);
+    if (!cfg.appsScriptUrl) {
+      toast('Add your Google Apps Script Web App URL in Settings → Google Sheets Sync first.', 'warn');
       navigate('settings');
       return;
     }
     const ok = await confirmModal(
-      'Publish Ledger Online?',
-      'This uploads your latest DB Apartments data (including compressed bill photos) to GitHub so all residents see it online immediately.',
-      'Publish Now'
+      'Save Ledger to Google Sheet?',
+      'This uploads your latest DB Apartments data (including compressed bill photos) to your linked Google Sheet so everyone sees it online immediately.',
+      'Save to Sheet'
     );
     if (!ok) return;
 
     try {
-      toast('Publishing to GitHub…', 'info', 2500);
-      const res = await Sync.publishToGitHub(state.db);
+      toast('Saving to Google Sheet…', 'info', 2500);
+      const res = await Sync.publishToSheets(state.db);
       state.db = res.updatedData;
       state.meta.dirty = false;
       state.meta.lastPublishedAt = new Date().toISOString();
       state.meta.lastSyncedAt = state.meta.lastPublishedAt;
-      state.meta.remoteSha = res.sha;
+      state.meta.remoteSha = null;
       await Storage.saveLocalData(state.db);
       await Storage.saveMeta(state.meta);
       updateTopIndicators();
       render();
-      toast('Published online! All residents will see the update.', 'success', 4200);
+      toast('Saved to Google Sheet! All residents will see the update.', 'success', 4200);
     } catch (err) {
-      toast(err.message || 'Publish failed.', 'error', 4800);
+      toast(err.message || 'Save to Google Sheet failed.', 'error', 4800);
     }
   }
 
@@ -226,7 +229,7 @@
       { id: 'capex', title: 'CapEx & Reimbursements', sub: 'Owners-only capital expenses & owner payouts', icon: ICONS.capex },
       { id: 'pending', title: 'Pending Dues & Matrix', sub: 'Unpaid maintenance & CapEx shares per flat', icon: ICONS.alert },
       { id: 'flats', title: 'Flats, Owners & Tenants', sub: 'Directory of all 8 flats (F1–T2)', icon: ICONS.building },
-      { id: 'settings', title: 'Admin, Heads & Sync', sub: '6-month rotation, rate changes, Excel & GitHub sync', icon: ICONS.settings }
+      { id: 'settings', title: 'Admin, Heads & Sync', sub: '6-month rotation, rate changes, Excel & Google Sheets sync', icon: ICONS.settings }
     ];
     openModal({
       title: 'More Sections',
@@ -2117,8 +2120,8 @@
     const st = state.db.settings;
     const adm = st.admin || {};
     const curRate = Calc.getCurrentRate(state.db);
-    const hasToken = !!Storage.getSyncToken();
     const syncCfg = Sync.getConfig(state.db);
+    const hasWebApp = !!syncCfg.appsScriptUrl;
     const rateHistory = (state.db.rateHistory || []).slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
     const history = (state.db.adminHistory || []).slice().sort((a, b) => (b.termEndDate || '').localeCompare(a.termEndDate || ''));
 
@@ -2195,35 +2198,38 @@
           </form>
         </section>
 
-        <!-- Online Sync (GitHub Live JSON) -->
+        <!-- Online Sync (Google Sheets) -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">${ICONS.sync} Online Visibility &amp; GitHub Sync</h2>
-            <span class="badge ${hasToken ? 'badge-success' : 'badge-neutral'}">${hasToken ? 'Publish Ready' : 'Read-Only Sync'}</span>
+            <h2 class="card-title">${ICONS.sync} Online Visibility &amp; Google Sheets Sync</h2>
+            <span class="badge ${hasWebApp ? 'badge-success' : 'badge-warn'}">${hasWebApp ? 'Read &amp; Write Ready' : 'Read-Only (Setup Needed)'}</span>
           </div>
-          <p class="xs muted mt-0">All residents automatically view the latest published <code>${esc(syncCfg.dataPath)}</code> online from <strong>${esc(syncCfg.repo)}</strong>. Offline changes stay saved on this device until published.</p>
+          <p class="xs muted mt-0">All residents read from and admins publish to the linked unauthenticated Google Sheet (<a href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Google Sheet</a>). No GitHub token or Google login is needed inside the app.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-            <button class="btn btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Fetch Latest Online</span></button>
-            ${state.isAdmin ? `<button class="btn btn-primary btn-sm" id="syncPubNowBtn">${ICONS.upload}<span>Publish Online</span></button>` : ''}
+            <button class="btn btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Fetch Latest from Sheet</span></button>
+            ${state.isAdmin ? `<button class="btn btn-primary btn-sm" id="syncPubNowBtn">${ICONS.upload}<span>Save to Google Sheet</span></button>` : ''}
+            <a class="btn btn-sm" href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Sheet ↗</a>
           </div>
           ${state.isAdmin ? `
             <div class="field mb-2">
-              <label>GitHub Repo (owner/repo)</label>
-              <input type="text" id="stRepo" class="input" value="${esc(syncCfg.repo)}" />
+              <label>Google Sheet URL or ID</label>
+              <input type="text" id="stSheetId" class="input" value="${esc(syncCfg.sheetId)}" placeholder="1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770" />
             </div>
             <div class="field mb-2">
-              <label>Admin GitHub Token (stored ONLY on this device, never committed)</label>
-              <input type="password" id="stGhToken" class="input" value="${esc(Storage.getSyncToken())}" placeholder="github_pat_... (Contents: Read & Write)" />
-              <div class="field-hint">Hand this over / revoke old token every 6 months when Admin changes.</div>
+              <label>Apps Script Web App URL (enables unauthenticated saving)</label>
+              <input type="url" id="stWebAppUrl" class="input" value="${esc(syncCfg.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" />
+              <div class="field-hint">Deploy <code>google-apps-script/Code.gs</code> in your Sheet (<strong>Extensions → Apps Script → Deploy → Web app → Execute as: Me, Access: Anyone</strong>) and paste the URL here. See <code>google-apps-script/SETUP.md</code>.</div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button class="btn btn-sm btn-primary" id="saveSyncBtn">Save Sync Config</button>
-              ${hasToken ? `<button class="btn btn-sm btn-danger-outline" id="clearTokenBtn">Remove Token</button>` : ''}
+              <button class="btn btn-sm" id="testSyncBtn">Test Connection</button>
+              ${hasWebApp ? `<button class="btn btn-sm btn-danger-outline" id="clearWebAppBtn">Clear URL</button>` : ''}
             </div>
           ` : ''}
           <div class="xs muted mt-2">
+            Sheet ID: <code>${esc(syncCfg.sheetId)}</code><br/>
             Last Synced: ${state.meta.lastSyncedAt ? new Date(state.meta.lastSyncedAt).toLocaleString() : 'Never'}
-            ${state.meta.lastPublishedAt ? ` • Last Published: ${new Date(state.meta.lastPublishedAt).toLocaleString()}` : ''}
+            ${state.meta.lastPublishedAt ? ` • Last Saved: ${new Date(state.meta.lastPublishedAt).toLocaleString()}` : ''}
           </div>
         </section>
       </div>
@@ -2295,15 +2301,46 @@
     const saveSyncBtn = document.getElementById('saveSyncBtn');
     if (saveSyncBtn) {
       saveSyncBtn.onclick = async () => {
-        st.sync = { ...st.sync, repo: document.getElementById('stRepo').value.trim() || window.DBAData.DEFAULT_REPO, enabled: true };
-        Storage.setSyncToken(document.getElementById('stGhToken').value.trim());
+        const sheetId = Sync.extractSheetId(document.getElementById('stSheetId').value);
+        const sheetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/edit?usp=sharing`;
+        const appsScriptUrl = document.getElementById('stWebAppUrl').value.trim();
+        st.sync = {
+          ...st.sync,
+          provider: 'gsheets',
+          sheetId,
+          sheetUrl,
+          appsScriptUrl,
+          enabled: true
+        };
+        Storage.setSheetsWebAppUrl(appsScriptUrl);
         await saveState(true);
         render();
-        toast('Sync settings saved on this device.', 'success');
+        toast('Google Sheets sync settings saved.', 'success');
       };
     }
-    const clearTok = document.getElementById('clearTokenBtn');
-    if (clearTok) clearTok.onclick = () => { Storage.setSyncToken(''); render(); toast('GitHub token removed from this device.', 'info'); };
+    const testSyncBtn = document.getElementById('testSyncBtn');
+    if (testSyncBtn) {
+      testSyncBtn.onclick = async () => {
+        const url = document.getElementById('stWebAppUrl').value.trim();
+        try {
+          toast('Testing Google Sheet connection…', 'info', 2000);
+          const info = await Sync.pingSheets(url);
+          toast(`Connected to "${info.sheetName || info.sheetId}" (${info.hasData ? 'data found' : 'ready for first publish'}).`, 'success', 4200);
+        } catch (err) {
+          toast(err.message || 'Connection test failed.', 'error', 4800);
+        }
+      };
+    }
+    const clearWebAppBtn = document.getElementById('clearWebAppBtn');
+    if (clearWebAppBtn) {
+      clearWebAppBtn.onclick = async () => {
+        Storage.setSheetsWebAppUrl('');
+        st.sync = { ...st.sync, appsScriptUrl: '' };
+        await saveState(true);
+        render();
+        toast('Apps Script Web App URL cleared.', 'info');
+      };
+    }
 
     const impIn = document.getElementById('stImportJsonInput');
     if (impIn) {

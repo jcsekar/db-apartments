@@ -27,7 +27,7 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
 | **Public Read-Only + Admin Edit** | Opens in Read-Only Resident View. Admin unlocks via PIN (default first-time PIN: `2026` — change immediately in Settings!) |
 | **6-Month Admin Rotation** | Built-in **Admin / Trustee Rotation** tracker with countdown banner, Handover Admin workflow, and past admin tenure history |
 | **Excel Download (`.xlsx`)** | Exports 8 formatted sheets: Summary, Flats & Pending, Collections, Expenses, Head-wise Summary, CapEx & Reimbursements, Pending Matrix, and Admin History |
-| **Online & Offline Sync** | Everyone automatically reads the published `data/db.json` online; Admin publishes updates straight to GitHub using a Fine-Grained Token stored only on the Admin's device |
+| **Online & Offline Sync** | Stores and retrieves the full ledger (including compressed bill photos) from a shared unauthenticated Google Sheet (`DBA_Store` + readable mirror tabs) via Google Apps Script Web App (`google-apps-script/Code.gs`) with direct public sheet read fallback (`gviz/tq`) |
 
 ---
 
@@ -40,10 +40,11 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
    - Click **Start Fresh (Clear Sample Data)** when you're ready to enter real numbers.
    - Update **Opening Trustee Balance** and **Accounting Start Month**.
 4. Go to **Flats** and enter the real Owner & Tenant names and phone numbers for `F1`–`T2`.
-5. To let the Admin **Publish Online** directly from the app so all residents see updates immediately:
-   - Create a GitHub **Fine-Grained Personal Access Token** scoped **only** to `jcsekar/db-apartments` with **Contents: Read and write**.
-   - Paste it in **Settings → Online Visibility & GitHub Sync → Admin GitHub Token** (saved only in your browser's local storage, never committed to the repo).
-   - After making edits, click **Publish** in the top bar!
+5. To let the app **store & retrieve directly from the Google Sheet** (`1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770`) with no login or GitHub token required:
+   - Open the Google Sheet → **Extensions → Apps Script**, paste [`google-apps-script/Code.gs`](./google-apps-script/Code.gs), and deploy as a **Web app** (**Execute as: Me**, **Who has access: Anyone**).
+   - Paste the deployed Web App URL in **Settings → Online Visibility & Google Sheets Sync → Apps Script Web App URL**.
+   - Click **Save Sync Config**, optionally **Test Connection**, and click **Publish** in the top bar!
+   - Full step-by-step instructions are in [`google-apps-script/SETUP.md`](./google-apps-script/SETUP.md).
 
 ---
 
@@ -52,7 +53,7 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
 1. Outgoing Admin opens **Settings → Admin / Trustee → Change / Handover Admin**.
 2. Selects the incoming Owner flat, enters their name, phone, start date, new PIN, and handover note (current Trustee balance is pre-filled).
 3. Publishes the update online (`Publish`).
-4. Revokes the old GitHub token and shares/creates a fresh token for the incoming Admin.
+4. Shares the app URL and current Apps Script Web App URL (if not already saved in the sheet) with the incoming Admin.
 
 ---
 

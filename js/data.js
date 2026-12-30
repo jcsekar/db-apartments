@@ -8,6 +8,9 @@
   const DEFAULT_REPO = 'jcsekar/db-apartments';
   const DEFAULT_BRANCH = 'main';
   const DEFAULT_DATA_PATH = 'data/db.json';
+  const DEFAULT_SHEET_ID = '1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770';
+  const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770/edit?usp=sharing';
+  const DEFAULT_SHEETS_WEBAPP_URL = '';
 
   // Synchronous lightweight SHA-256 fallback (for non-HTTPS local preview) + Web Crypto helper
   function simpleSaltHash(input) {
@@ -195,6 +198,10 @@
           pinIsDefault: true
         },
         sync: {
+          provider: 'gsheets',
+          sheetId: DEFAULT_SHEET_ID,
+          sheetUrl: DEFAULT_SHEET_URL,
+          appsScriptUrl: DEFAULT_SHEETS_WEBAPP_URL,
           repo: DEFAULT_REPO,
           branch: DEFAULT_BRANCH,
           dataPath: DEFAULT_DATA_PATH,
@@ -396,6 +403,9 @@
     DEFAULT_REPO,
     DEFAULT_BRANCH,
     DEFAULT_DATA_PATH,
+    DEFAULT_SHEET_ID,
+    DEFAULT_SHEET_URL,
+    DEFAULT_SHEETS_WEBAPP_URL,
     hashPin,
     verifyPin,
     uid,

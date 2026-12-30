@@ -85,7 +85,20 @@
     return await idbSet(META_KEY, meta);
   }
 
-  // Device-local Admin GitHub token (NEVER written to db.json or committed!)
+  // Device-local Google Apps Script Web App URL (for unauthenticated read/write to Google Sheet)
+  function getSheetsWebAppUrl() {
+    try { return localStorage.getItem('dba_gsheets_webapp_url') || ''; } catch (_) { return ''; }
+  }
+
+  function setSheetsWebAppUrl(url) {
+    try {
+      const clean = String(url || '').trim();
+      if (clean) localStorage.setItem('dba_gsheets_webapp_url', clean);
+      else localStorage.removeItem('dba_gsheets_webapp_url');
+    } catch (_) {}
+  }
+
+  // Device-local Admin GitHub token (legacy optional fallback; never committed)
   function getSyncToken() {
     try { return localStorage.getItem('dba_gh_token') || ''; } catch (_) { return ''; }
   }
@@ -146,6 +159,8 @@
     saveLocalData,
     loadMeta,
     saveMeta,
+    getSheetsWebAppUrl,
+    setSheetsWebAppUrl,
     getSyncToken,
     setSyncToken,
     compressImageFile
