@@ -168,7 +168,8 @@
   }
 
   function createEmptyDatabase() {
-    const cm = currentMonthISO();
+    const startMonth = '2026-10';
+    const openingDate = '2026-10-01';
     const today = todayISO();
     return {
       schemaVersion: 1,
@@ -179,16 +180,16 @@
         apartmentName: 'DB Apartments',
         address: '',
         openingBalance: 0,
-        openingDate: cm + '-01',
-        startMonth: cm,
+        openingDate: openingDate,
+        startMonth: startMonth,
         defaultMonthlyAmount: 2500,
         currency: 'INR',
         admin: {
           name: 'Trustee (F1)',
           flatNo: 'F1',
           phone: '',
-          termStartDate: today,
-          nextRotationDate: addMonthsToDate(today, 6),
+          termStartDate: openingDate,
+          nextRotationDate: addMonthsToDate(openingDate, 6),
           rotationMonths: 6,
           pinHash: DEFAULT_PIN_FALLBACK_HASH,
           pinIsDefault: true
@@ -201,7 +202,7 @@
         }
       },
       rateHistory: [
-        { id: 'rate_init', amount: 2500, effectiveFrom: cm, note: 'Initial fixed monthly maintenance', updatedAt: new Date().toISOString() }
+        { id: 'rate_init', amount: 2500, effectiveFrom: startMonth, note: 'Initial fixed monthly maintenance (from 01.10.2026)', updatedAt: new Date().toISOString() }
       ],
       flats: defaultFlats(),
       expenseHeads: defaultHeads(),

@@ -2187,8 +2187,9 @@
             <div class="field"><label>Apartment Name</label><input type="text" id="stAptName" class="input" value="${esc(st.apartmentName)}" ${!state.isAdmin ? 'disabled' : ''} /></div>
             <div class="form-row-2">
               <div class="field"><label>Opening Trustee Balance (₹)</label><input type="number" step="0.01" id="stOpening" class="input" value="${st.openingBalance || 0}" ${!state.isAdmin ? 'disabled' : ''} /></div>
-              <div class="field"><label>Accounting Start Month</label><input type="month" id="stStartMonth" class="input" value="${esc(st.startMonth || currentMonthISO())}" ${!state.isAdmin ? 'disabled' : ''} /></div>
+              <div class="field"><label>Opening Balance Date</label><input type="date" id="stOpeningDate" class="input" value="${esc(st.openingDate || '2026-10-01')}" ${!state.isAdmin ? 'disabled' : ''} /></div>
             </div>
+            <div class="field"><label>Maintenance / Accounting Start Month</label><input type="month" id="stStartMonth" class="input" value="${esc(st.startMonth || '2026-10')}" ${!state.isAdmin ? 'disabled' : ''} /><div class="field-hint">Pending dues &amp; matrix calculate from this month (e.g., Oct 2026 = 01.10.2026).</div></div>
             <div class="field"><label>Address / Notes</label><input type="text" id="stAddr" class="input" value="${esc(st.address || '')}" placeholder="Optional address" ${!state.isAdmin ? 'disabled' : ''} /></div>
             ${state.isAdmin ? `<button type="submit" class="btn btn-primary btn-sm" style="width:fit-content;">Save Apartment Settings</button>` : ''}
           </form>
@@ -2274,8 +2275,17 @@
         if (!requireAdmin()) return;
         st.apartmentName = document.getElementById('stAptName').value.trim() || 'DB Apartments';
         st.openingBalance = Calc.round2(Number(document.getElementById('stOpening').value) || 0);
-        st.startMonth = document.getElementById('stStartMonth').value || currentMonthISO();
+        st.openingDate = document.getElementById('stOpeningDate').value || '2026-10-01';
+        st.startMonth = document.getElementById('stStartMonth').value || '2026-10';
+        st.startMonthManuallySet = true;
         st.address = document.getElementById('stAddr').value.trim();
+        // Ensure rate history covers from the chosen start month
+        if (Array.isArray(state.db.rateHistory) && state.db.rateHistory.length) {
+          const sorted = state.db.rateHistory.slice().sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+          if (st.startMonth < sorted[0].effectiveFrom) {
+            sorted[0].effectiveFrom = st.startMonth;
+          }
+        }
         await saveState(true);
         render();
         toast('Apartment settings saved!', 'success');
@@ -2592,6 +2602,17 @@
 
     if (local && Array.isArray(local.flats) && local.settings) {
       state.db = local;
+      // Ensure maintenance starts from 01.10.2026 if previously initialized to a later default month (without touching owners/tenants/entries)
+      if (!state.db.settings.startMonthManuallySet && (state.db.settings.startMonth || '') > '2026-10') {
+        state.db.settings.startMonth = '2026-10';
+        state.db.settings.openingDate = '2026-10-01';
+        if (Array.isArray(state.db.rateHistory) && state.db.rateHistory.length) {
+          const sorted = state.db.rateHistory.slice().sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+          if (sorted[0].effectiveFrom > '2026-10') sorted[0].effectiveFrom = '2026-10';
+        }
+        state.db.settings.startMonthManuallySet = true;
+        await Storage.saveLocalData(state.db);
+      }
     } else {
       // First load: try fetching published online data/db.json first; fallback to sample dataset
       try {
