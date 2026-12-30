@@ -251,5 +251,72 @@
     return filename;
   }
 
-  global.DBAExcel = { exportWorkbook };
+  // Exports a ready-to-import .xlsx template matching the exact Google Sheets tabs
+  // read directly by js/sync.js (zero Apps Script required).
+  function exportSheetTemplate(db) {
+    if (!global.XLSX) {
+      throw new Error('Excel library (SheetJS) not loaded. Please refresh the app.');
+    }
+    const wb = global.XLSX.utils.book_new();
+    const st = db.settings || {};
+    const adm = st.admin || {};
+    const headMap = getHeadMap(db);
+
+    addSheet(wb, 'Settings', [
+      ['Key', 'Value'],
+      ['apartmentName', st.apartmentName || 'DB Apartments'],
+      ['address', st.address || ''],
+      ['openingBalance', Number(st.openingBalance) || 0],
+      ['openingDate', st.openingDate || '2026-10-01'],
+      ['startMonth', st.startMonth || '2026-10'],
+      ['defaultMonthlyAmount', Number(st.defaultMonthlyAmount) || 2500],
+      ['adminName', adm.name || ''],
+      ['adminFlatNo', adm.flatNo || 'F1'],
+      ['adminPhone', adm.phone || ''],
+      ['termStartDate', adm.termStartDate || '2026-10-01'],
+      ['nextRotationDate', adm.nextRotationDate || '2027-04-01']
+    ]);
+
+    const flatRows = [['Flat', 'Owner Name', 'Owner Phone', 'Occupied By', 'Tenant Name', 'Tenant Phone']];
+    (db.flats || []).forEach((f) => {
+      flatRows.push([f.flatNo || '', f.ownerName || '', f.ownerPhone || '', f.occupiedBy || 'Owner', f.tenantName || '', f.tenantPhone || '']);
+    });
+    addSheet(wb, 'Flats', flatRows);
+
+    const headRows = [['ID', 'Name', 'Type', 'Color', 'Active']];
+    (db.expenseHeads || []).forEach((h) => {
+      headRows.push([h.id || '', h.name || '', h.type || 'Maintenance', h.color || '#0f766e', h.active === false ? 'No' : 'Yes']);
+    });
+    addSheet(wb, 'Heads', headRows);
+
+    const colRows = [['Receipt Date', 'Flat', 'Type', 'Month', 'Amount', 'Paid By', 'Mode', 'Reference', 'Remarks', 'CapEx ID']];
+    (db.collections || []).forEach((c) => {
+      colRows.push([c.receiptDate || '', c.flatNo || '', c.type || 'maintenance', c.month || '', Number(c.amount) || 0, c.paidBy || '', c.mode || '', c.reference || '', c.remarks || '', c.capexId || '']);
+    });
+    addSheet(wb, 'Collections', colRows);
+
+    const expRows = [['ID', 'Date', 'Head', 'Description', 'Vendor', 'Amount', 'Capital?', 'Paid By', 'Owner Flat', 'Mode', 'Reference', 'Bill URL', 'Remarks']];
+    (db.expenses || []).forEach((e) => {
+      expRows.push([e.id || '', e.date || '', headMap[e.headId]?.name || e.headId || '', e.description || '', e.vendor || '', Number(e.amount) || 0, e.isCapital ? 'Yes' : 'No', e.paidByType || 'Trustee', e.paidByFlat || '', e.mode || '', e.reference || '', '', e.remarks || '']);
+    });
+    addSheet(wb, 'Expenses', expRows);
+
+    const reimbRows = [['Date', 'To Flat', 'Amount', 'Mode', 'Reference', 'Expense ID', 'Remarks']];
+    (db.reimbursements || []).forEach((r) => {
+      reimbRows.push([r.date || '', r.toFlat || '', Number(r.amount) || 0, r.mode || '', r.reference || '', r.expenseId || '', r.remarks || '']);
+    });
+    addSheet(wb, 'Reimbursements', reimbRows);
+
+    const admRows = [['Name', 'Flat', 'Phone', 'Term Start', 'Term End', 'Handover Note']];
+    (db.adminHistory || []).forEach((a) => {
+      admRows.push([a.name || '', a.flatNo || '', a.phone || '', a.termStartDate || '', a.termEndDate || '', a.handoffNote || '']);
+    });
+    addSheet(wb, 'AdminHistory', admRows);
+
+    const filename = `DB-Apartments-Google-Sheet-Template-${todayISO()}.xlsx`;
+    global.XLSX.writeFile(wb, filename);
+    return filename;
+  }
+
+  global.DBAExcel = { exportWorkbook, exportSheetTemplate };
 })(window);

@@ -70,21 +70,24 @@
       const localTs = state.db?.updatedAt || '';
       const remoteTs = remoteDb?.updatedAt || '';
 
-      if (!state.meta.dirty && remoteTs && remoteTs > localTs) {
+      const sourceLabel = source === 'gsheets-tabs'
+        ? 'Google Sheet'
+        : (source === 'gsheets-public' ? 'Google Sheet (Store)' : 'App Data');
+
+      // When reading directly from Google Sheets (read-only mode), always refresh local cache with sheet data
+      if (source === 'gsheets-tabs' || source === 'gsheets-public' || (!state.meta.dirty && remoteTs && remoteTs > localTs)) {
         state.db = remoteDb;
+        state.meta.dirty = false;
         state.meta.lastSyncedAt = new Date().toISOString();
         await Storage.saveLocalData(state.db);
         await Storage.saveMeta(state.meta);
         render();
-        if (!silent) toast('Updated with latest online ledger data.', 'success');
+        if (!silent) toast(`Synced latest data from ${sourceLabel}.`, 'success');
       } else if (state.meta.dirty && !silent) {
-        toast('You have unpublished local edits. Publish online or discard from Settings.', 'warn');
+        toast('Showing local preview edits. Click "Refresh from Sheet" or edit directly in Google Sheets.', 'warn');
       } else if (!silent) {
         state.meta.lastSyncedAt = new Date().toISOString();
         await Storage.saveMeta(state.meta);
-        const sourceLabel = source === 'gsheets-webapp'
-          ? 'Google Sheet (Web App)'
-          : (source === 'gsheets-public' ? 'Google Sheet (Public)' : 'App Data');
         toast(`Up to date (${sourceLabel}).`, 'success');
       }
       updateTopIndicators();
@@ -94,39 +97,9 @@
   }
 
   async function publishOnline() {
-    if (!state.isAdmin) {
-      toast('Unlock Admin mode to publish changes online.', 'warn');
-      return;
-    }
     const cfg = Sync.getConfig(state.db);
-    if (!cfg.appsScriptUrl) {
-      toast('Add your Google Apps Script Web App URL in Settings → Google Sheets Sync first.', 'warn');
-      navigate('settings');
-      return;
-    }
-    const ok = await confirmModal(
-      'Save Ledger to Google Sheet?',
-      'This uploads your latest DB Apartments data (including compressed bill photos) to your linked Google Sheet so everyone sees it online immediately.',
-      'Save to Sheet'
-    );
-    if (!ok) return;
-
-    try {
-      toast('Saving to Google Sheet…', 'info', 2500);
-      const res = await Sync.publishToSheets(state.db);
-      state.db = res.updatedData;
-      state.meta.dirty = false;
-      state.meta.lastPublishedAt = new Date().toISOString();
-      state.meta.lastSyncedAt = state.meta.lastPublishedAt;
-      state.meta.remoteSha = null;
-      await Storage.saveLocalData(state.db);
-      await Storage.saveMeta(state.meta);
-      updateTopIndicators();
-      render();
-      toast('Saved to Google Sheet! All residents will see the update.', 'success', 4200);
-    } catch (err) {
-      toast(err.message || 'Save to Google Sheet failed.', 'error', 4800);
-    }
+    toast('This site is read-only — edit rows directly in Google Sheets, then click Fetch Latest from Sheet.', 'info', 4200);
+    if (cfg.sheetUrl) window.open(cfg.sheetUrl, '_blank', 'noopener');
   }
 
   /* -------------------- Navigation & Shell -------------------- */
@@ -155,8 +128,7 @@
     }
 
     if (state.isAdmin && state.meta.dirty) {
-      pubPill.className = 'pill dirty';
-      pubPill.innerHTML = `<span class="pill-dot"></span><span>Publish</span>`;
+      pubPill.className = 'pill hidden';
     } else {
       pubPill.className = 'pill hidden';
     }
@@ -2121,7 +2093,6 @@
     const adm = st.admin || {};
     const curRate = Calc.getCurrentRate(state.db);
     const syncCfg = Sync.getConfig(state.db);
-    const hasWebApp = !!syncCfg.appsScriptUrl;
     const rateHistory = (state.db.rateHistory || []).slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
     const history = (state.db.adminHistory || []).slice().sort((a, b) => (b.termEndDate || '').localeCompare(a.termEndDate || ''));
 
@@ -2198,38 +2169,33 @@
           </form>
         </section>
 
-        <!-- Online Sync (Google Sheets) -->
+        <!-- Online Sync (Zero-Script Read-Only Google Sheets) -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">${ICONS.sync} Online Visibility &amp; Google Sheets Sync</h2>
-            <span class="badge ${hasWebApp ? 'badge-success' : 'badge-warn'}">${hasWebApp ? 'Read &amp; Write Ready' : 'Read-Only (Setup Needed)'}</span>
+            <h2 class="card-title">${ICONS.sync} Google Sheets Live Sync (Zero Scripts)</h2>
+            <span class="badge badge-success">Read-Only Live</span>
           </div>
-          <p class="xs muted mt-0">All residents read from and admins publish to the linked unauthenticated Google Sheet (<a href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Google Sheet</a>). No GitHub token or Google login is needed inside the app.</p>
+          <p class="xs muted mt-0">This website automatically reads data directly from your public Google Sheet (<a href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Google Sheet</a>) with <strong>no Apps Script, no login, and no tokens</strong>. Admins edit rows directly in Google Sheets, and residents see updates automatically on refresh.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-            <button class="btn btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Fetch Latest from Sheet</span></button>
-            ${state.isAdmin ? `<button class="btn btn-primary btn-sm" id="syncPubNowBtn">${ICONS.upload}<span>Save to Google Sheet</span></button>` : ''}
-            <a class="btn btn-sm" href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Sheet ↗</a>
+            <button class="btn btn-primary btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Refresh from Google Sheet</span></button>
+            <a class="btn btn-sm" href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Edit in Google Sheet ↗</a>
+            <button class="btn btn-sm" id="dlSheetTplBtn">${ICONS.download}<span>Download Sheet Template (.xlsx)</span></button>
+          </div>
+          <div class="xs muted" style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:10px;">
+            <strong>One-time setup (if sheet is empty):</strong> Click <em>Download Sheet Template (.xlsx)</em>, open your Google Sheet, and choose <strong>File → Import → Upload → Replace spreadsheet</strong>. That creates the exact tabs (<code>Settings</code>, <code>Flats</code>, <code>Heads</code>, <code>Collections</code>, <code>Expenses</code>, <code>Reimbursements</code>, <code>AdminHistory</code>) this website reads automatically.
           </div>
           ${state.isAdmin ? `
             <div class="field mb-2">
               <label>Google Sheet URL or ID</label>
               <input type="text" id="stSheetId" class="input" value="${esc(syncCfg.sheetId)}" placeholder="1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770" />
             </div>
-            <div class="field mb-2">
-              <label>Apps Script Web App URL (enables unauthenticated saving)</label>
-              <input type="url" id="stWebAppUrl" class="input" value="${esc(syncCfg.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec" />
-              <div class="field-hint">Deploy <code>google-apps-script/Code.gs</code> in your Sheet (<strong>Extensions → Apps Script → Deploy → Web app → Execute as: Me, Access: Anyone</strong>) and paste the URL here. See <code>google-apps-script/SETUP.md</code>.</div>
-            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-sm btn-primary" id="saveSyncBtn">Save Sync Config</button>
-              <button class="btn btn-sm" id="testSyncBtn">Test Connection</button>
-              ${hasWebApp ? `<button class="btn btn-sm btn-danger-outline" id="clearWebAppBtn">Clear URL</button>` : ''}
+              <button class="btn btn-sm btn-primary" id="saveSyncBtn">Save Sheet ID</button>
             </div>
           ` : ''}
           <div class="xs muted mt-2">
             Sheet ID: <code>${esc(syncCfg.sheetId)}</code><br/>
             Last Synced: ${state.meta.lastSyncedAt ? new Date(state.meta.lastSyncedAt).toLocaleString() : 'Never'}
-            ${state.meta.lastPublishedAt ? ` • Last Saved: ${new Date(state.meta.lastPublishedAt).toLocaleString()}` : ''}
           </div>
         </section>
       </div>
@@ -2298,47 +2264,32 @@
       };
     }
 
+    const dlTplBtn = document.getElementById('dlSheetTplBtn');
+    if (dlTplBtn) dlTplBtn.onclick = () => {
+      try {
+        const f = Excel.exportSheetTemplate(state.db);
+        toast(`Downloaded template: ${f}`, 'success', 4200);
+      } catch (err) {
+        toast('Template download failed: ' + err.message, 'error');
+      }
+    };
     const saveSyncBtn = document.getElementById('saveSyncBtn');
     if (saveSyncBtn) {
       saveSyncBtn.onclick = async () => {
         const sheetId = Sync.extractSheetId(document.getElementById('stSheetId').value);
         const sheetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/edit?usp=sharing`;
-        const appsScriptUrl = document.getElementById('stWebAppUrl').value.trim();
         st.sync = {
           ...st.sync,
-          provider: 'gsheets',
+          provider: 'gsheets-readonly',
+          readOnly: true,
           sheetId,
           sheetUrl,
-          appsScriptUrl,
           enabled: true
         };
-        Storage.setSheetsWebAppUrl(appsScriptUrl);
-        await saveState(true);
+        await saveState(false);
         render();
-        toast('Google Sheets sync settings saved.', 'success');
-      };
-    }
-    const testSyncBtn = document.getElementById('testSyncBtn');
-    if (testSyncBtn) {
-      testSyncBtn.onclick = async () => {
-        const url = document.getElementById('stWebAppUrl').value.trim();
-        try {
-          toast('Testing Google Sheet connection…', 'info', 2000);
-          const info = await Sync.pingSheets(url);
-          toast(`Connected to "${info.sheetName || info.sheetId}" (${info.hasData ? 'data found' : 'ready for first publish'}).`, 'success', 4200);
-        } catch (err) {
-          toast(err.message || 'Connection test failed.', 'error', 4800);
-        }
-      };
-    }
-    const clearWebAppBtn = document.getElementById('clearWebAppBtn');
-    if (clearWebAppBtn) {
-      clearWebAppBtn.onclick = async () => {
-        Storage.setSheetsWebAppUrl('');
-        st.sync = { ...st.sync, appsScriptUrl: '' };
-        await saveState(true);
-        render();
-        toast('Apps Script Web App URL cleared.', 'info');
+        toast('Google Sheet ID saved. Refreshing from sheet…', 'success');
+        refreshOnlineData(false);
       };
     }
 
