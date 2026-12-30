@@ -1,4 +1,4 @@
-const CACHE_NAME = 'db-apartments-v1.0.2';
+const CACHE_NAME = 'db-apartments-v1.1.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -39,8 +39,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never cache GitHub API write/live checks aggressively; let network win with cache fallback
-  if (url.hostname === 'api.github.com' || url.hostname === 'raw.githubusercontent.com' || url.pathname.endsWith('/data/db.json')) {
+  // Network-first for live Google Sheets / Apps Script / fallback data requests
+  if (
+    url.hostname === 'docs.google.com' ||
+    url.hostname === 'script.google.com' ||
+    url.hostname === 'script.googleusercontent.com' ||
+    url.hostname === 'api.github.com' ||
+    url.hostname === 'raw.githubusercontent.com' ||
+    url.pathname.endsWith('/data/db.json')
+  ) {
     event.respondWith(
       fetch(req)
         .then((res) => {
