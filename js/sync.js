@@ -1,4 +1,4 @@
-/* DB Apartments - Zero-Script Read-Only Google Sheets Sync */
+/* DB Apartments - Two-Way Google Sheets Sync (Apps Script Web App + Public Sheet Fallback) */
 (function (global) {
   'use strict';
 
@@ -8,6 +8,7 @@
     DEFAULT_DATA_PATH,
     DEFAULT_SHEET_ID,
     DEFAULT_SHEET_URL,
+    DEFAULT_SHEETS_WEBAPP_URL,
     createEmptyDatabase,
     defaultHeads,
     defaultFlats,
@@ -26,17 +27,121 @@
 
   function getConfig(db) {
     const s = db?.settings?.sync || {};
+    const localWebAppUrl = (global.DBAStorage && global.DBAStorage.getSheetsWebAppUrl)
+      ? global.DBAStorage.getSheetsWebAppUrl()
+      : '';
     const sheetId = extractSheetId(s.sheetId || s.sheetUrl || DEFAULT_SHEET_ID);
     const sheetUrl = (s.sheetUrl || '').trim() || `https://docs.google.com/spreadsheets/d/${sheetId}/edit?usp=sharing`;
+    const appsScriptUrl = (localWebAppUrl || s.appsScriptUrl || DEFAULT_SHEETS_WEBAPP_URL || '').trim();
     return {
-      provider: 'gsheets-readonly',
-      readOnly: true,
+      provider: appsScriptUrl ? 'gsheets-webapp' : 'gsheets-readonly',
+      readOnly: !appsScriptUrl,
       sheetId,
       sheetUrl,
+      appsScriptUrl,
       repo: (s.repo || DEFAULT_REPO).trim(),
       branch: (s.branch || DEFAULT_BRANCH).trim(),
       dataPath: (s.dataPath || DEFAULT_DATA_PATH).trim().replace(/^\/+/, ''),
       enabled: s.enabled !== false
+    };
+  }
+
+  async function fetchFromAppsScript(appsScriptUrl) {
+    const sep = appsScriptUrl.includes('?') ? '&' : '?';
+    const url = `${appsScriptUrl}${sep}action=get&t=${Date.now()}`;
+    const res = await fetch(url, { cache: 'no-store', redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`Apps Script read failed (${res.status}).`);
+    }
+    const json = await res.json();
+    if (!json || !json.ok) {
+      throw new Error((json && json.error) || 'No data returned from Google Sheet.');
+    }
+    const db = json.data;
+    if (!isValidDbObject(db)) {
+      throw new Error('Invalid DB Apartments data returned from Apps Script.');
+    }
+    return db;
+  }
+
+  async function pingSheets(appsScriptUrl) {
+    const clean = String(appsScriptUrl || DEFAULT_SHEETS_WEBAPP_URL || '').trim();
+    if (!clean) {
+      throw new Error('Enter your deployed Google Apps Script Web App URL first.');
+    }
+    const sep = clean.includes('?') ? '&' : '?';
+    const url = `${clean}${sep}action=ping&t=${Date.now()}`;
+    const res = await fetch(url, { cache: 'no-store', redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`Apps Script ping failed (${res.status}). Check deployment access is set to "Anyone".`);
+    }
+    const json = await res.json();
+    if (!json || !json.ok) {
+      throw new Error((json && json.error) || 'Apps Script returned an error.');
+    }
+    return json;
+  }
+
+  async function publishToSheets(db) {
+    if (!navigator.onLine) {
+      throw new Error('You are currently offline. Changes are saved locally and will sync when back online.');
+    }
+    const cfg = getConfig(db);
+    if (!cfg.appsScriptUrl) {
+      throw new Error('Missing Google Apps Script Web App URL.');
+    }
+
+    const updatedAt = db.updatedAt || new Date().toISOString();
+    const payload = {
+      ...db,
+      updatedAt,
+      settings: {
+        ...db.settings,
+        sync: {
+          ...(db.settings?.sync || {}),
+          provider: 'gsheets-webapp',
+          readOnly: false,
+          sheetId: cfg.sheetId,
+          sheetUrl: cfg.sheetUrl,
+          appsScriptUrl: cfg.appsScriptUrl,
+          enabled: true
+        }
+      }
+    };
+
+    const jsonStr = JSON.stringify(payload);
+    const sizeMB = jsonStr.length / (1024 * 1024);
+    if (sizeMB > 8) {
+      throw new Error(`Data payload is ${sizeMB.toFixed(1)} MB — please remove or compress older bill photos before saving.`);
+    }
+
+    const res = await fetch(cfg.appsScriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'save', updatedAt, data: payload }),
+      redirect: 'follow'
+    });
+
+    if (!res.ok) {
+      throw new Error(`Google Sheets save failed (${res.status}).`);
+    }
+
+    let json;
+    try {
+      json = await res.json();
+    } catch (_) {
+      throw new Error('Unexpected non-JSON response from Apps Script Web App.');
+    }
+
+    if (!json || !json.ok) {
+      throw new Error((json && json.error) || 'Failed to save ledger to Google Sheet.');
+    }
+
+    return {
+      updatedData: payload,
+      updatedAt: json.updatedAt || updatedAt,
+      chunks: json.chunks || 0,
+      sizeBytes: json.sizeBytes || jsonStr.length
     };
   }
 
@@ -260,6 +365,12 @@
       if (kv.adminname?.text) db.settings.admin.name = kv.adminname.text;
       if (kv.adminflatno?.text) db.settings.admin.flatNo = kv.adminflatno.text;
       if (kv.adminphone?.text) db.settings.admin.phone = kv.adminphone.text;
+      if (kv.adminPinHash?.text || kv.adminpinhash?.text) {
+        db.settings.admin.pinHash = (kv.adminPinHash?.text || kv.adminpinhash?.text).trim();
+      }
+      if (kv.adminpinisdefault?.text) {
+        db.settings.admin.pinIsDefault = parseBool(kv.adminpinisdefault.text);
+      }
       if (kv.termstartdate?.text) {
         const d = parseISODate(kv.termstartdate.v, kv.termstartdate.f);
         if (d) db.settings.admin.termStartDate = d;
@@ -472,13 +583,23 @@
     return db;
   }
 
-  // Public online fetch priority (ZERO scripts, ZERO auth):
-  // 1. Human-readable tabs directly from the Google Sheet (Settings, Flats, Heads, Collections, Expenses, Reimbursements, AdminHistory)
-  // 2. Fallback to chunked DBA_Store tab (if present)
-  // 3. Fallback to bundled ./data/db.json
+  // Public online fetch priority:
+  // 1. Google Apps Script Web App (full JSON including compressed bill photos)
+  // 2. Human-readable tabs directly from the Google Sheet via gviz/tq
+  // 3. Fallback to chunked DBA_Store tab (if present)
+  // 4. Fallback to bundled ./data/db.json
   async function fetchRemoteData(db) {
     const cfg = getConfig(db);
     let lastErr = null;
+
+    if (cfg.enabled && cfg.appsScriptUrl) {
+      try {
+        const data = await fetchFromAppsScript(cfg.appsScriptUrl);
+        return { data, source: 'gsheets-webapp' };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
 
     if (cfg.enabled && cfg.sheetId) {
       try {
@@ -547,6 +668,9 @@
   global.DBASync = {
     extractSheetId,
     getConfig,
+    pingSheets,
+    fetchFromAppsScript,
+    publishToSheets,
     fetchFromPublicSheetTabs,
     fetchFromSheetsGviz,
     fetchRemoteData,

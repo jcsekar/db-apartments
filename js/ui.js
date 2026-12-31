@@ -48,11 +48,35 @@
     }, ms || 3200);
   }
 
+  let activeEscHandler = null;
+
   function closeModal() {
     const root = document.getElementById('modalRoot');
     if (root) root.innerHTML = '';
+    activeEscHandler = null;
     document.body.style.overflow = '';
   }
+
+  function closeLightbox() {
+    const root = document.getElementById('lightboxRoot');
+    if (root) root.innerHTML = '';
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const lbRoot = document.getElementById('lightboxRoot');
+    if (lbRoot && lbRoot.innerHTML.trim() !== '') {
+      closeLightbox();
+      e.preventDefault();
+      return;
+    }
+    const modalRoot = document.getElementById('modalRoot');
+    if (modalRoot && modalRoot.innerHTML.trim() !== '') {
+      if (typeof activeEscHandler === 'function') activeEscHandler();
+      else closeModal();
+      e.preventDefault();
+    }
+  });
 
   function openModal({ title, bodyHTML, footerHTML, large, onMount }) {
     const root = document.getElementById('modalRoot');
@@ -96,9 +120,14 @@
           <button type="button" class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cfmOk">${esc(confirmLabel || 'Confirm')}</button>
         `,
         onMount: () => {
+          activeEscHandler = () => done(false);
           document.getElementById('cfmCancel').onclick = () => done(false);
           document.getElementById('cfmOk').onclick = () => done(true);
           document.getElementById('modalCloseBtn').onclick = () => done(false);
+          const backdrop = document.getElementById('activeModalBackdrop');
+          if (backdrop) backdrop.addEventListener('click', (e) => {
+            if (e.target === backdrop) done(false);
+          });
         }
       });
     });

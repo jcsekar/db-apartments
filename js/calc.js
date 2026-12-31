@@ -37,6 +37,26 @@
     return String(mode || '').toLowerCase().includes('cash');
   }
 
+  // Normalize owner out-of-pocket payments (supports 1, 2, 3+ paying owners; backward compatible)
+  function getOwnerPayments(exp) {
+    if (!exp || exp.paidByType !== 'Owner') return [];
+    if (Array.isArray(exp.ownerPayments) && exp.ownerPayments.length > 0) {
+      const merged = {};
+      exp.ownerPayments.forEach((p) => {
+        const flatNo = String(p?.flatNo || '').trim();
+        const amt = round2(p?.amount || 0);
+        if (!flatNo || !(amt > 0)) return;
+        merged[flatNo] = round2((merged[flatNo] || 0) + amt);
+      });
+      const list = Object.entries(merged).map(([flatNo, amount]) => ({ flatNo, amount }));
+      if (list.length > 0) return list;
+    }
+    if (exp.paidByFlat) {
+      return [{ flatNo: exp.paidByFlat, amount: round2(exp.amount) }];
+    }
+    return [];
+  }
+
   // Exact share calculation for a Capital Expenditure across participating owners
   function computeCapexDetail(db, exp) {
     const flatMap = getFlatMap(db);
@@ -49,20 +69,24 @@
     let remainder = round2(total - baseShare * count);
 
     const shareMap = {};
-    participants.forEach((f, idx) => {
+    participants.forEach((f) => {
       // Distribute any rounding paisa cleanly to the first few flats
       const extra = remainder >= 0.009 ? 0.01 : 0;
       if (extra) remainder = round2(remainder - 0.01);
       shareMap[f] = round2(baseShare + extra);
     });
 
-    const isOwnerPaid = exp.paidByType === 'Owner' && !!exp.paidByFlat;
+    const ownerPayments = getOwnerPayments(exp);
+    const isOwnerPaid = ownerPayments.length > 0;
     const offsetPayer = isOwnerPaid && exp.offsetPayerShare !== false;
+    const paymentMap = {};
+    ownerPayments.forEach((p) => { paymentMap[p.flatNo] = round2((paymentMap[p.flatNo] || 0) + p.amount); });
 
     const shares = participants.map((flatNo) => {
       const due = shareMap[flatNo] || 0;
-      const isPayer = isOwnerPaid && exp.paidByFlat === flatNo;
-      const offsetAmount = (isPayer && offsetPayer) ? due : 0;
+      const grossPaidByOwner = paymentMap[flatNo] || 0;
+      const isPayer = grossPaidByOwner > 0;
+      const offsetAmount = (isPayer && offsetPayer) ? Math.min(due, grossPaidByOwner) : 0;
       const cashPaid = round2(
         (db.collections || [])
           .filter((c) => c.type === 'capex' && c.capexId === exp.id && c.flatNo === flatNo)
@@ -82,19 +106,52 @@
         settled,
         pending,
         status,
-        isPayer
+        isPayer,
+        grossPaidByOwner
       };
     });
 
     const totalCollectedFromOwners = round2(shares.reduce((s, x) => s + x.cashPaid, 0));
     const totalPendingFromOwners = round2(shares.reduce((s, x) => s + x.pending, 0));
 
-    // Reimbursement summary (for owner-paid CapEx)
-    const payerShare = isOwnerPaid ? (shareMap[exp.paidByFlat] || 0) : 0;
-    const reimbursableAmount = isOwnerPaid ? round2(offsetPayer ? (total - payerShare) : total) : 0;
-    const payouts = (db.reimbursements || []).filter((r) => r.expenseId === exp.id);
-    const reimbursedTotal = round2(payouts.reduce((s, r) => s + (Number(r.amount) || 0), 0));
-    const reimbursementPending = isOwnerPaid ? Math.max(0, round2(reimbursableAmount - reimbursedTotal)) : 0;
+    // Per-owner reimbursement summaries (supports 1, 2, 3+ paying owners)
+    const allPayouts = (db.reimbursements || []).filter((r) => r.expenseId === exp.id);
+    const ownerReimbursements = ownerPayments.map((p) => {
+      const due = shareMap[p.flatNo] || 0;
+      const offsetAmt = offsetPayer ? Math.min(due, p.amount) : 0;
+      const netReimb = Math.max(0, round2(p.amount - offsetAmt));
+      const payoutsForOwner = allPayouts.filter((r) => {
+        if (r.toFlat) return r.toFlat === p.flatNo;
+        return ownerPayments.length === 1;
+      });
+      const paidForOwner = round2(payoutsForOwner.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+      const pendingForOwner = Math.max(0, round2(netReimb - paidForOwner));
+      const statusForOwner = netReimb <= 0.01
+        ? 'Offset Only'
+        : pendingForOwner <= 0.01
+          ? 'Reimbursed'
+          : paidForOwner > 0
+            ? 'Partial'
+            : 'Pending';
+      return {
+        flatNo: p.flatNo,
+        ownerName: flatMap[p.flatNo]?.ownerName || p.flatNo,
+        grossPaid: p.amount,
+        offsetAmount: offsetAmt,
+        reimbursableAmount: netReimb,
+        payouts: payoutsForOwner,
+        reimbursedTotal: paidForOwner,
+        reimbursementPending: pendingForOwner,
+        status: statusForOwner
+      };
+    });
+
+    const payerShare = round2(ownerReimbursements.reduce((s, x) => s + x.offsetAmount, 0));
+    const reimbursableAmount = round2(ownerReimbursements.reduce((s, x) => s + x.reimbursableAmount, 0));
+    const reimbursedTotal = round2(allPayouts.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+    const reimbursementPending = isOwnerPaid
+      ? round2(ownerReimbursements.reduce((s, x) => s + x.reimbursementPending, 0))
+      : 0;
     const reimbursementStatus = !isOwnerPaid
       ? 'Trustee Paid'
       : reimbursementPending <= 0.01
@@ -102,6 +159,11 @@
         : reimbursedTotal > 0
           ? 'Partial'
           : 'Pending';
+
+    const primaryPayer = ownerPayments[0] || null;
+    const payerSummaryLabel = !isOwnerPaid
+      ? 'Trustee Fund'
+      : ownerPayments.map((p) => `Owner ${p.flatNo}${ownerPayments.length > 1 ? ' (' + global.DBAData.formatINR(p.amount, 0) + ')' : ''}`).join(', ');
 
     return {
       expense: exp,
@@ -111,12 +173,15 @@
       totalCollectedFromOwners,
       totalPendingFromOwners,
       isOwnerPaid,
-      payerFlat: isOwnerPaid ? exp.paidByFlat : null,
-      payerName: isOwnerPaid ? (flatMap[exp.paidByFlat]?.ownerName || exp.paidByFlat) : 'Trustee Fund',
+      ownerPayments,
+      ownerReimbursements,
+      payerSummaryLabel,
+      payerFlat: primaryPayer ? primaryPayer.flatNo : null,
+      payerName: primaryPayer ? (flatMap[primaryPayer.flatNo]?.ownerName || primaryPayer.flatNo) : 'Trustee Fund',
       offsetPayer,
       payerShare,
       reimbursableAmount,
-      payouts,
+      payouts: allPayouts,
       reimbursedTotal,
       reimbursementPending,
       reimbursementStatus
@@ -181,9 +246,10 @@
       });
 
       const reimbReceivable = round2(
-        capexDetails
-          .filter((cd) => cd.isOwnerPaid && cd.payerFlat === flat.flatNo)
-          .reduce((s, cd) => s + cd.reimbursementPending, 0)
+        capexDetails.reduce((sum, cd) => {
+          const match = (cd.ownerReimbursements || []).find((o) => o.flatNo === flat.flatNo);
+          return sum + (match ? match.reimbursementPending : 0);
+        }, 0)
       );
 
       return {
@@ -428,6 +494,7 @@
     getCurrentRate,
     getFlatMap,
     getHeadMap,
+    getOwnerPayments,
     computeCapexDetail,
     computeAllCapex,
     computePendingSummary,

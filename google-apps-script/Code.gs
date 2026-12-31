@@ -1,5 +1,9 @@
+/** @OnlyCurrentDoc */
 /**
  * DB Apartments — Google Sheets Backend (Apps Script Web App)
+ *
+ * Scoped strictly to the single Google Sheet this script is bound to
+ * via @OnlyCurrentDoc (no access to any other spreadsheets or Drive files).
  *
  * Sheet ID: 1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770
  * Sheet URL: https://docs.google.com/spreadsheets/d/1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770/edit?usp=sharing
@@ -16,17 +20,16 @@
  *                         DBA_Meta, Flats, Collections, Expenses, Reimbursements, Heads, AdminHistory
  */
 
-var SHEET_ID = '1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770';
 var STORE_TAB = 'DBA_Store';
 var META_TAB = 'DBA_Meta';
 var CHUNK_SIZE = 45000;
 
 function getSpreadsheet_() {
-  try {
-    var active = SpreadsheetApp.getActiveSpreadsheet();
-    if (active) return active;
-  } catch (e) {}
-  return SpreadsheetApp.openById(SHEET_ID);
+  var active = SpreadsheetApp.getActiveSpreadsheet();
+  if (!active) {
+    throw new Error('This script must be bound to your DB Apartments Google Sheet (Extensions -> Apps Script).');
+  }
+  return active;
 }
 
 function getOrCreateSheet_(ss, name) {
@@ -82,6 +85,28 @@ function writeStoredChunks_(ss, jsonStr, updatedAt) {
 }
 
 function writeMirrorTabs_(ss, db) {
+  // 0. Settings (includes Admin PIN hash so auth lives in Google Sheet only)
+  var st = db.settings || {};
+  var adm = st.admin || {};
+  var settingsSheet = getOrCreateSheet_(ss, 'Settings');
+  settingsSheet.clearContents();
+  settingsSheet.getRange(1, 1, 14, 2).setValues([
+    ['Key', 'Value'],
+    ['apartmentName', st.apartmentName || 'DB Apartments'],
+    ['address', st.address || ''],
+    ['openingBalance', Number(st.openingBalance) || 0],
+    ['openingDate', st.openingDate || '2026-10-01'],
+    ['startMonth', st.startMonth || '2026-10'],
+    ['defaultMonthlyAmount', Number(st.defaultMonthlyAmount) || 2500],
+    ['adminName', adm.name || ''],
+    ['adminFlatNo', adm.flatNo || 'F1'],
+    ['adminPhone', adm.phone || ''],
+    ['termStartDate', adm.termStartDate || ''],
+    ['nextRotationDate', adm.nextRotationDate || ''],
+    ['adminPinHash', adm.pinHash || ''],
+    ['adminPinIsDefault', adm.pinIsDefault ? 'Yes' : 'No']
+  ]);
+
   // 1. Flats
   var flatsSheet = getOrCreateSheet_(ss, 'Flats');
   flatsSheet.clearContents();

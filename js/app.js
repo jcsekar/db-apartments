@@ -52,17 +52,55 @@
 
   /* -------------------- Persistence & Sync -------------------- */
 
+  let autoSaveTimer = null;
+  let isPublishing = false;
+
   async function saveState(markDirty) {
     state.db.updatedAt = new Date().toISOString();
     if (markDirty !== false) state.meta.dirty = true;
     await Storage.saveLocalData(state.db);
     await Storage.saveMeta(state.meta);
     updateTopIndicators();
+    if (markDirty !== false) {
+      scheduleAutoSaveToSheet();
+    }
+  }
+
+  function scheduleAutoSaveToSheet() {
+    const cfg = Sync.getConfig(state.db);
+    if (!cfg.appsScriptUrl || !navigator.onLine) return;
+    if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      autoSaveToSheet(true);
+    }, 1500);
+  }
+
+  async function autoSaveToSheet(silent) {
+    if (isPublishing || !navigator.onLine) return;
+    const cfg = Sync.getConfig(state.db);
+    if (!cfg.appsScriptUrl) return;
+    isPublishing = true;
+    try {
+      const res = await Sync.publishToSheets(state.db);
+      state.db = res.updatedData;
+      state.meta.dirty = false;
+      state.meta.lastPublishedAt = new Date().toISOString();
+      state.meta.lastSyncedAt = state.meta.lastPublishedAt;
+      await Storage.saveLocalData(state.db);
+      await Storage.saveMeta(state.meta);
+      updateTopIndicators();
+      toast(silent ? 'Data stored in server ✓' : 'Data stored in server!', 'success', silent ? 2200 : 3500);
+    } catch (err) {
+      if (!silent) toast(err.message || 'Sync to server failed.', 'error', 4800);
+      else toast('Auto-sync pending — will retry when online.', 'warn', 2600);
+    } finally {
+      isPublishing = false;
+    }
   }
 
   async function refreshOnlineData(silent) {
-    if (!navigator.onLine) {
-      if (!silent) toast('You are offline — showing saved local data.', 'warn');
+    if (!navigator.onLine || isPublishing) {
+      if (!silent && !navigator.onLine) toast('You are offline — showing saved local data.', 'warn');
       return;
     }
     try {
@@ -70,12 +108,12 @@
       const localTs = state.db?.updatedAt || '';
       const remoteTs = remoteDb?.updatedAt || '';
 
-      const sourceLabel = source === 'gsheets-tabs'
-        ? 'Google Sheet'
-        : (source === 'gsheets-public' ? 'Google Sheet (Store)' : 'App Data');
+      const sourceLabel = (source === 'gsheets-webapp' || source === 'gsheets-tabs' || source === 'gsheets-public')
+        ? 'server'
+        : 'app data';
 
-      // When reading directly from Google Sheets (read-only mode), always refresh local cache with sheet data
-      if (source === 'gsheets-tabs' || source === 'gsheets-public' || (!state.meta.dirty && remoteTs && remoteTs > localTs)) {
+      const isSheetSource = source === 'gsheets-webapp' || source === 'gsheets-tabs' || source === 'gsheets-public';
+      if (isSheetSource || (!state.meta.dirty && remoteTs && remoteTs > localTs)) {
         state.db = remoteDb;
         state.meta.dirty = false;
         state.meta.lastSyncedAt = new Date().toISOString();
@@ -84,7 +122,7 @@
         render();
         if (!silent) toast(`Synced latest data from ${sourceLabel}.`, 'success');
       } else if (state.meta.dirty && !silent) {
-        toast('Showing local preview edits. Click "Refresh from Sheet" or edit directly in Google Sheets.', 'warn');
+        toast('You have unsynced local changes. Click "Sync Now" to save them.', 'warn');
       } else if (!silent) {
         state.meta.lastSyncedAt = new Date().toISOString();
         await Storage.saveMeta(state.meta);
@@ -98,8 +136,13 @@
 
   async function publishOnline() {
     const cfg = Sync.getConfig(state.db);
-    toast('This site is read-only — edit rows directly in Google Sheets, then click Fetch Latest from Sheet.', 'info', 4200);
-    if (cfg.sheetUrl) window.open(cfg.sheetUrl, '_blank', 'noopener');
+    if (!cfg.appsScriptUrl) {
+      toast('Server sync is not configured.', 'warn');
+      return;
+    }
+    toast('Storing data in server…', 'info', 2000);
+    await autoSaveToSheet(false);
+    render();
   }
 
   /* -------------------- Navigation & Shell -------------------- */
@@ -128,7 +171,8 @@
     }
 
     if (state.isAdmin && state.meta.dirty) {
-      pubPill.className = 'pill hidden';
+      pubPill.className = 'pill dirty';
+      pubPill.innerHTML = `<span class="pill-dot"></span><span>Save</span>`;
     } else {
       pubPill.className = 'pill hidden';
     }
@@ -201,7 +245,7 @@
       { id: 'capex', title: 'CapEx & Reimbursements', sub: 'Owners-only capital expenses & owner payouts', icon: ICONS.capex },
       { id: 'pending', title: 'Pending Dues & Matrix', sub: 'Unpaid maintenance & CapEx shares per flat', icon: ICONS.alert },
       { id: 'flats', title: 'Flats, Owners & Tenants', sub: 'Directory of all 8 flats (F1–T2)', icon: ICONS.building },
-      { id: 'settings', title: 'Admin, Heads & Sync', sub: '6-month rotation, rate changes, Excel & Google Sheets sync', icon: ICONS.settings }
+      { id: 'settings', title: 'Admin, Heads & Sync', sub: '6-month rotation, rate changes, Excel & server sync', icon: ICONS.settings }
     ];
     openModal({
       title: 'More Sections',
@@ -1167,20 +1211,15 @@
           </div>
 
           <div id="efOwnerPayBox" class="${e.paidByType === 'Owner' ? '' : 'hidden'}" style="padding:12px;border-radius:12px;background:var(--warn-soft);border:1px solid var(--warn-border);">
-            <div class="form-row-2">
-              <div class="field">
-                <label>Which Owner Paid Out-of-Pocket?</label>
-                <select id="efPaidByFlat" class="select">
-                  ${(state.db.flats || []).map((f) => `<option value="${f.flatNo}" ${e.paidByFlat === f.flatNo ? 'selected' : ''}>${f.flatNo} — ${esc(f.ownerName)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field" style="display:flex;align-items:flex-end;">
-                <label class="checkbox-row">
-                  <input type="checkbox" id="efOffsetShare" ${e.offsetPayerShare !== false ? 'checked' : ''} />
-                  <span>Auto-offset this owner's own CapEx share</span>
-                </label>
-              </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+              <label style="margin:0;font-weight:700;font-size:13px;">Paying Owner(s) &amp; Amount Paid</label>
+              <button type="button" class="btn btn-sm" id="efAddOwnerPayBtn" style="padding:3px 9px;font-size:12px;">+ Add Another Owner</button>
             </div>
+            <div id="efOwnerPayRows" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <label class="checkbox-row mt-2">
+              <input type="checkbox" id="efOffsetShare" ${e.offsetPayerShare !== false ? 'checked' : ''} />
+              <span>Auto-offset each paying owner's own CapEx share</span>
+            </label>
             <div class="xs mt-1" id="efReimbPreview" style="color:#92400e;font-weight:600;"></div>
           </div>
 
@@ -1219,6 +1258,60 @@
         const reimbPrev = document.getElementById('efReimbPreview');
         const prevGrid = document.getElementById('efBillPreviews');
 
+        const ownerPayRowsEl = document.getElementById('efOwnerPayRows');
+        const addOwnerPayBtn = document.getElementById('efAddOwnerPayBtn');
+        const flatOptionsHTML = (selectedFlat) => (state.db.flats || [])
+          .map((f) => `<option value="${f.flatNo}" ${selectedFlat === f.flatNo ? 'selected' : ''}>${f.flatNo} — ${esc(f.ownerName)}</option>`)
+          .join('');
+
+        let ownerPayList = Calc.getOwnerPayments(e);
+        if (!ownerPayList.length) {
+          ownerPayList = [{ flatNo: e.paidByFlat || 'F1', amount: Number(e.amount) || 0 }];
+        } else {
+          ownerPayList = ownerPayList.map((p) => ({ flatNo: p.flatNo, amount: p.amount }));
+        }
+
+        function renderOwnerPayRows() {
+          ownerPayRowsEl.innerHTML = ownerPayList.map((p, idx) => `
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" data-op-row="${idx}">
+              <select class="select" style="flex:1;min-width:150px;" data-op-flat="${idx}">
+                ${flatOptionsHTML(p.flatNo)}
+              </select>
+              <input type="number" step="0.01" min="0" class="input" style="width:140px;" data-op-amt="${idx}" value="${p.amount || ''}" placeholder="Amount paid (₹)" />
+              ${ownerPayList.length > 1 ? `<button type="button" class="btn btn-sm btn-icon btn-danger-outline" data-op-rm="${idx}" title="Remove owner">&times;</button>` : ''}
+            </div>
+          `).join('');
+          ownerPayRowsEl.querySelectorAll('[data-op-flat]').forEach((sel) => {
+            sel.onchange = () => {
+              ownerPayList[Number(sel.dataset.opFlat)].flatNo = sel.value;
+              updatePreviews();
+            };
+          });
+          ownerPayRowsEl.querySelectorAll('[data-op-amt]').forEach((inp) => {
+            inp.oninput = () => {
+              ownerPayList[Number(inp.dataset.opAmt)].amount = Number(inp.value) || 0;
+              updatePreviews();
+            };
+          });
+          ownerPayRowsEl.querySelectorAll('[data-op-rm]').forEach((btn) => {
+            btn.onclick = () => {
+              ownerPayList.splice(Number(btn.dataset.opRm), 1);
+              renderOwnerPayRows();
+              updatePreviews();
+            };
+          });
+        }
+
+        addOwnerPayBtn.onclick = () => {
+          const used = new Set(ownerPayList.map((p) => p.flatNo));
+          const nextFlat = (state.db.flats || []).find((f) => !used.has(f.flatNo))?.flatNo || 'F1';
+          const currentSum = ownerPayList.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+          const rem = Math.max(0, Calc.round2((Number(amtEl.value) || 0) - currentSum));
+          ownerPayList.push({ flatNo: nextFlat, amount: rem });
+          renderOwnerPayRows();
+          updatePreviews();
+        };
+
         function selectedOwners() {
           return Array.from(document.querySelectorAll('#efOwnerGrid input:checked')).map((i) => i.value);
         }
@@ -1234,12 +1327,26 @@
           const isOwnerPaid = paidTypeEl.value === 'Owner';
           ownerBox.classList.toggle('hidden', !isOwnerPaid);
           if (isOwnerPaid) {
-            const payer = document.getElementById('efPaidByFlat').value;
-            const offsetAmt = (isCap && offsetChk.checked && owners.includes(payer)) ? perOwner : 0;
-            const netReimb = Math.max(0, amt - offsetAmt);
-            reimbPrev.textContent = offsetAmt > 0
-              ? `Gross Paid: ${formatINR(amt)} − Own Share: ${formatINR(offsetAmt)} = Net Reimbursable to ${payer}: ${formatINR(netReimb)}`
-              : `Full Reimbursable to ${payer}: ${formatINR(amt)}`;
+            if (ownerPayList.length === 1 && (!isEdit || ownerPayList[0].amount === 0)) {
+              ownerPayList[0].amount = amt;
+              const inp0 = ownerPayRowsEl.querySelector('[data-op-amt="0"]');
+              if (inp0 && document.activeElement !== inp0) inp0.value = amt || '';
+            }
+            const totalOwnerPaid = Calc.round2(ownerPayList.reduce((s, p) => s + (Number(p.amount) || 0), 0));
+            const lines = ownerPayList
+              .filter((p) => Number(p.amount) > 0)
+              .map((p) => {
+                const offsetAmt = (isCap && offsetChk.checked && owners.includes(p.flatNo)) ? Math.min(perOwner, Number(p.amount)) : 0;
+                const netReimb = Math.max(0, Number(p.amount) - offsetAmt);
+                return offsetAmt > 0
+                  ? `${p.flatNo}: Paid ${formatINR(p.amount)} − Share ${formatINR(offsetAmt)} = Reimb. ${formatINR(netReimb)}`
+                  : `${p.flatNo}: Reimb. ${formatINR(p.amount)}`;
+              });
+            const diff = Calc.round2(amt - totalOwnerPaid);
+            const matchNote = Math.abs(diff) > 0.01
+              ? ` • ⚠️ Owner total (${formatINR(totalOwnerPaid)}) ≠ Expense (${formatINR(amt)})`
+              : '';
+            reimbPrev.innerHTML = lines.join('<br/>') + esc(matchNote);
           }
         }
 
@@ -1266,8 +1373,8 @@
         capChk.onchange = updatePreviews;
         paidTypeEl.onchange = updatePreviews;
         offsetChk.onchange = updatePreviews;
-        document.getElementById('efPaidByFlat').onchange = updatePreviews;
         amtEl.oninput = updatePreviews;
+        renderOwnerPayRows();
         document.querySelectorAll('#efOwnerGrid input').forEach((chk) => {
           chk.onchange = () => {
             chk.parentElement.classList.toggle('checked', chk.checked);
@@ -1299,6 +1406,21 @@
           if (!(amt > 0)) { toast('Enter a valid amount.', 'error'); return; }
           const owners = selectedOwners();
           if (capChk.checked && !owners.length) { toast('Select at least one owner flat for CapEx.', 'error'); return; }
+          let finalOwnerPayments = [];
+          if (paidTypeEl.value === 'Owner') {
+            finalOwnerPayments = ownerPayList
+              .map((p) => ({ flatNo: p.flatNo, amount: Calc.round2(p.amount) }))
+              .filter((p) => p.flatNo && p.amount > 0);
+            if (!finalOwnerPayments.length) {
+              toast('Enter at least one paying owner and amount.', 'error');
+              return;
+            }
+            const paidSum = Calc.round2(finalOwnerPayments.reduce((s, p) => s + p.amount, 0));
+            if (Math.abs(paidSum - Calc.round2(amt)) > 0.01) {
+              toast(`Owner payments total (${formatINR(paidSum)}) must match Expense amount (${formatINR(amt)}).`, 'error');
+              return;
+            }
+          }
           const rec = {
             id: isEdit ? existing.id : uid('exp'),
             date: document.getElementById('efDate').value,
@@ -1309,7 +1431,8 @@
             isCapital: capChk.checked,
             ownerFlats: capChk.checked ? owners : [],
             paidByType: paidTypeEl.value,
-            paidByFlat: paidTypeEl.value === 'Owner' ? document.getElementById('efPaidByFlat').value : null,
+            paidByFlat: finalOwnerPayments.length ? finalOwnerPayments[0].flatNo : null,
+            ownerPayments: finalOwnerPayments,
             offsetPayerShare: offsetChk.checked,
             mode: document.getElementById('efMode').value,
             reference: document.getElementById('efRef').value.trim(),
@@ -1369,7 +1492,7 @@
                 </div>
                 <h3 style="margin:6px 0 3px;font-size:16px;">${esc(exp.description)}</h3>
                 <div class="xs muted">
-                  Paid by: <strong>${cd.isOwnerPaid ? `Owner ${cd.payerFlat} (${esc(cd.payerName)})` : 'Trustee / Apartment Fund'}</strong>
+                  Paid by: <strong>${esc(cd.payerSummaryLabel)}</strong>
                   ${exp.vendor ? ` • Vendor: ${esc(exp.vendor)}` : ''}
                   ${exp.reference ? ` • Ref: ${esc(exp.reference)}` : ''}
                 </div>
@@ -1407,35 +1530,35 @@
                 }).join('')}
               </div>
 
-              ${cd.isOwnerPaid ? `
-                <div class="reimb-box ${cd.reimbursementPending <= 0.01 ? 'settled' : ''}">
+              ${cd.isOwnerPaid ? (cd.ownerReimbursements || []).map((or) => `
+                <div class="reimb-box ${or.reimbursementPending <= 0.01 ? 'settled' : ''}" style="margin-top:10px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                     <div>
-                      <div class="fw-700">Owner Reimbursement — ${cd.payerFlat} (${esc(cd.payerName)})</div>
+                      <div class="fw-700">Owner Reimbursement — ${or.flatNo} (${esc(or.ownerName)}) <span class="badge ${or.status === 'Reimbursed' || or.status === 'Offset Only' ? 'badge-success' : (or.status === 'Partial' ? 'badge-warn' : 'badge-danger')}" style="margin-left:6px;">${esc(or.status)}</span></div>
                       <div class="xs muted mt-1">
-                        Gross Paid: <strong>${formatINR(exp.amount)}</strong>
-                        ${cd.offsetPayer ? ` − Own Share Offset: <strong>${formatINR(cd.payerShare)}</strong>` : ''}
-                        = Net Reimbursable: <strong>${formatINR(cd.reimbursableAmount)}</strong>
-                        • Reimbursed: <strong class="text-success">${formatINR(cd.reimbursedTotal)}</strong>
-                        • Balance Payable: <strong class="${cd.reimbursementPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(cd.reimbursementPending)}</strong>
+                        Gross Paid: <strong>${formatINR(or.grossPaid)}</strong>
+                        ${or.offsetAmount > 0 ? ` − Own Share Offset: <strong>${formatINR(or.offsetAmount)}</strong>` : ''}
+                        = Net Reimbursable: <strong>${formatINR(or.reimbursableAmount)}</strong>
+                        • Reimbursed: <strong class="text-success">${formatINR(or.reimbursedTotal)}</strong>
+                        • Balance Payable: <strong class="${or.reimbursementPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(or.reimbursementPending)}</strong>
                       </div>
                     </div>
-                    ${state.isAdmin && cd.reimbursementPending > 0.01 ? `
-                      <button type="button" class="btn btn-sm btn-primary" data-pay-reimb="${exp.id}">${ICONS.plus}<span>Pay Reimbursement</span></button>
+                    ${state.isAdmin && or.reimbursementPending > 0.01 ? `
+                      <button type="button" class="btn btn-sm btn-primary" data-pay-reimb="${exp.id}" data-pay-flat="${or.flatNo}">${ICONS.plus}<span>Pay ${or.flatNo}</span></button>
                     ` : ''}
                   </div>
 
-                  ${cd.payouts.length ? `
+                  ${or.payouts.length ? `
                     <div class="table-wrap mt-2">
                       <table>
                         <thead><tr><th>Payout Date</th><th>Mode</th><th>Reference</th><th>Receipt</th><th class="text-right">Amount Paid</th>${state.isAdmin ? '<th></th>' : ''}</tr></thead>
                         <tbody>
-                          ${cd.payouts.map((p) => `
+                          ${or.payouts.map((p) => `
                             <tr>
                               <td class="fw-600">${formatDate(p.date)}</td>
                               <td class="small">${esc(p.mode)}</td>
                               <td class="small">${esc(p.reference || '—')}${p.remarks ? `<div class="cell-sub">${esc(p.remarks)}</div>` : ''}</td>
-                              <td>${renderBillBadge(p.billImages, `Reimbursement ${cd.payerFlat}`)}</td>
+                              <td>${renderBillBadge(p.billImages, `Reimbursement ${or.flatNo}`)}</td>
                               <td class="text-right fw-700 money text-success">${formatINR(p.amount)}</td>
                               ${state.isAdmin ? `<td class="text-right"><button class="btn btn-sm btn-icon btn-danger-outline" data-del-reimb="${p.id}" title="Delete payout">${ICONS.trash}</button></td>` : ''}
                             </tr>
@@ -1443,9 +1566,9 @@
                         </tbody>
                       </table>
                     </div>
-                  ` : `<div class="xs muted mt-2">No reimbursement payouts recorded yet.</div>`}
+                  ` : (or.reimbursableAmount > 0 ? `<div class="xs muted mt-2">No reimbursement payouts recorded yet for ${or.flatNo}.</div>` : '')}
                 </div>
-              ` : ''}
+              `).join('') : ''}
             </div>
           </article>
         `;
@@ -1476,7 +1599,7 @@
       });
     });
     el.querySelectorAll('[data-pay-reimb]').forEach((b) => {
-      b.onclick = () => openReimbursementModal(b.dataset.payReimb);
+      b.onclick = () => openReimbursementModal(b.dataset.payReimb, b.dataset.payFlat);
     });
     el.querySelectorAll('[data-del-reimb]').forEach((b) => {
       b.onclick = async () => {
@@ -1491,23 +1614,25 @@
     });
   }
 
-  function openReimbursementModal(expenseId) {
+  function openReimbursementModal(expenseId, targetFlat) {
     if (!requireAdmin()) return;
     const exp = state.db.expenses.find((e) => e.id === expenseId);
     if (!exp) return;
     const cd = Calc.computeCapexDetail(state.db, exp);
+    const or = (cd.ownerReimbursements || []).find((x) => x.flatNo === targetFlat) || cd.ownerReimbursements?.[0];
+    if (!or) return;
     let workingImgs = [];
 
     openModal({
-      title: `Reimburse Owner ${cd.payerFlat} (${cd.payerName})`,
+      title: `Reimburse Owner ${or.flatNo} (${or.ownerName})`,
       bodyHTML: `
         <div class="banner banner-warn mb-2">
-          <div class="banner-body">For: <strong>${esc(exp.description)}</strong><br/>Net Reimbursable: <strong>${formatINR(cd.reimbursableAmount)}</strong> • Already Paid: <strong>${formatINR(cd.reimbursedTotal)}</strong> • Remaining: <strong>${formatINR(cd.reimbursementPending)}</strong></div>
+          <div class="banner-body">For: <strong>${esc(exp.description)}</strong><br/>Gross Paid: <strong>${formatINR(or.grossPaid)}</strong>${or.offsetAmount > 0 ? ` − Share Offset: <strong>${formatINR(or.offsetAmount)}</strong>` : ''} • Net Reimbursable: <strong>${formatINR(or.reimbursableAmount)}</strong> • Already Paid: <strong>${formatINR(or.reimbursedTotal)}</strong> • Remaining: <strong>${formatINR(or.reimbursementPending)}</strong></div>
         </div>
         <form id="reimbForm" class="form-grid">
           <div class="form-row-2">
             <div class="field"><label>Payout Date *</label><input type="date" id="rfDate" class="input" value="${todayISO()}" required /></div>
-            <div class="field"><label>Amount to Reimburse (₹) *</label><input type="number" step="0.01" min="1" max="${cd.reimbursementPending}" id="rfAmt" class="input" value="${cd.reimbursementPending}" required /></div>
+            <div class="field"><label>Amount to Reimburse (₹) *</label><input type="number" step="0.01" min="1" max="${or.reimbursementPending}" id="rfAmt" class="input" value="${or.reimbursementPending}" required /></div>
           </div>
           <div class="form-row-2">
             <div class="field"><label>Payment Mode</label><select id="rfMode" class="select">${PAYMENT_MODES.map((m) => `<option value="${m}">${m}</option>`).join('')}</select></div>
@@ -1545,7 +1670,7 @@
           state.db.reimbursements.push({
             id: uid('reimb'),
             expenseId: exp.id,
-            toFlat: cd.payerFlat,
+            toFlat: or.flatNo,
             amount: Calc.round2(amt),
             date: document.getElementById('rfDate').value,
             mode: document.getElementById('rfMode').value,
@@ -2169,33 +2294,19 @@
           </form>
         </section>
 
-        <!-- Online Sync (Zero-Script Read-Only Google Sheets) -->
+        <!-- Server Sync (backend details hidden from users) -->
         <section class="card">
           <div class="card-header">
-            <h2 class="card-title">${ICONS.sync} Google Sheets Live Sync (Zero Scripts)</h2>
-            <span class="badge badge-success">Read-Only Live</span>
+            <h2 class="card-title">${ICONS.sync} Server Sync</h2>
+            <span class="badge ${state.online && syncCfg.appsScriptUrl ? 'badge-success' : 'badge-neutral'}">${state.online ? 'Connected' : 'Offline'}</span>
           </div>
-          <p class="xs muted mt-0">This website automatically reads data directly from your public Google Sheet (<a href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Open Google Sheet</a>) with <strong>no Apps Script, no login, and no tokens</strong>. Admins edit rows directly in Google Sheets, and residents see updates automatically on refresh.</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-            <button class="btn btn-primary btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Refresh from Google Sheet</span></button>
-            <a class="btn btn-sm" href="${esc(syncCfg.sheetUrl)}" target="_blank" rel="noopener">Edit in Google Sheet ↗</a>
-            <button class="btn btn-sm" id="dlSheetTplBtn">${ICONS.download}<span>Download Sheet Template (.xlsx)</span></button>
+          <p class="xs muted mt-0">Data syncs automatically with the server when the app loads or refreshes, and updates save in the background.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <button class="btn btn-sm" id="syncFetchBtn">${ICONS.sync}<span>Sync Now</span></button>
+            ${state.isAdmin ? `<button class="btn btn-primary btn-sm" id="syncPubNowBtn">${ICONS.upload}<span>Save Now</span></button>` : ''}
           </div>
-          <div class="xs muted" style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:10px;">
-            <strong>One-time setup (if sheet is empty):</strong> Click <em>Download Sheet Template (.xlsx)</em>, open your Google Sheet, and choose <strong>File → Import → Upload → Replace spreadsheet</strong>. That creates the exact tabs (<code>Settings</code>, <code>Flats</code>, <code>Heads</code>, <code>Collections</code>, <code>Expenses</code>, <code>Reimbursements</code>, <code>AdminHistory</code>) this website reads automatically.
-          </div>
-          ${state.isAdmin ? `
-            <div class="field mb-2">
-              <label>Google Sheet URL or ID</label>
-              <input type="text" id="stSheetId" class="input" value="${esc(syncCfg.sheetId)}" placeholder="1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770" />
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn btn-sm btn-primary" id="saveSyncBtn">Save Sheet ID</button>
-            </div>
-          ` : ''}
-          <div class="xs muted mt-2">
-            Sheet ID: <code>${esc(syncCfg.sheetId)}</code><br/>
-            Last Synced: ${state.meta.lastSyncedAt ? new Date(state.meta.lastSyncedAt).toLocaleString() : 'Never'}
+          <div class="xs muted">
+            Last sync to server: <strong>${state.meta.lastSyncedAt ? new Date(state.meta.lastSyncedAt).toLocaleString() : 'Never'}</strong>
           </div>
         </section>
       </div>
@@ -2264,34 +2375,7 @@
       };
     }
 
-    const dlTplBtn = document.getElementById('dlSheetTplBtn');
-    if (dlTplBtn) dlTplBtn.onclick = () => {
-      try {
-        const f = Excel.exportSheetTemplate(state.db);
-        toast(`Downloaded template: ${f}`, 'success', 4200);
-      } catch (err) {
-        toast('Template download failed: ' + err.message, 'error');
-      }
-    };
-    const saveSyncBtn = document.getElementById('saveSyncBtn');
-    if (saveSyncBtn) {
-      saveSyncBtn.onclick = async () => {
-        const sheetId = Sync.extractSheetId(document.getElementById('stSheetId').value);
-        const sheetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/edit?usp=sharing`;
-        st.sync = {
-          ...st.sync,
-          provider: 'gsheets-readonly',
-          readOnly: true,
-          sheetId,
-          sheetUrl,
-          enabled: true
-        };
-        await saveState(false);
-        render();
-        toast('Google Sheet ID saved. Refreshing from sheet…', 'success');
-        refreshOnlineData(false);
-      };
-    }
+
 
     const impIn = document.getElementById('stImportJsonInput');
     if (impIn) {
@@ -2620,7 +2704,13 @@
     document.getElementById('sidebarExcelBtn').onclick = () => doExcelExport();
     document.getElementById('syncPublishPill').onclick = publishOnline;
 
-    window.addEventListener('online', () => { state.online = true; updateTopIndicators(); toast('Back online!', 'success'); refreshOnlineData(true); });
+    window.addEventListener('online', () => {
+      state.online = true;
+      updateTopIndicators();
+      toast('Back online!', 'success');
+      if (state.meta.dirty) autoSaveToSheet(true);
+      else refreshOnlineData(true);
+    });
     window.addEventListener('offline', () => { state.online = false; updateTopIndicators(); toast('Offline mode active — changes save locally.', 'warn'); });
 
     // Register Service Worker for offline PWA

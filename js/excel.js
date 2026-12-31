@@ -274,7 +274,9 @@
       ['adminFlatNo', adm.flatNo || 'F1'],
       ['adminPhone', adm.phone || ''],
       ['termStartDate', adm.termStartDate || '2026-10-01'],
-      ['nextRotationDate', adm.nextRotationDate || '2027-04-01']
+      ['nextRotationDate', adm.nextRotationDate || '2027-04-01'],
+      ['adminPinHash', adm.pinHash || ''],
+      ['adminPinIsDefault', adm.pinIsDefault ? 'Yes' : 'No']
     ]);
 
     const flatRows = [['Flat', 'Owner Name', 'Owner Phone', 'Occupied By', 'Tenant Name', 'Tenant Phone']];

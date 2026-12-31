@@ -10,7 +10,7 @@
   const DEFAULT_DATA_PATH = 'data/db.json';
   const DEFAULT_SHEET_ID = '1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770';
   const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1SBu-S47bdMWRK-D9CcFccOI9yYCG54YnitMkDL1D770/edit?usp=sharing';
-  const DEFAULT_SHEETS_WEBAPP_URL = '';
+  const DEFAULT_SHEETS_WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbyKyB2A1zU4etEtYKSTcoIu8PMWNbhqncLFU82WzYBg_GLHsWn02bFf9n5W2iIVG31K/exec';
 
   // Synchronous lightweight SHA-256 fallback (for non-HTTPS local preview) + Web Crypto helper
   function simpleSaltHash(input) {
@@ -198,7 +198,8 @@
           pinIsDefault: true
         },
         sync: {
-          provider: 'gsheets',
+          provider: 'gsheets-webapp',
+          readOnly: false,
           sheetId: DEFAULT_SHEET_ID,
           sheetUrl: DEFAULT_SHEET_URL,
           appsScriptUrl: DEFAULT_SHEETS_WEBAPP_URL,
