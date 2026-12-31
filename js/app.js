@@ -731,7 +731,7 @@
                       <span class="badge ${c.type === 'capex' ? 'badge-capex' : 'badge-teal'}">${c.type === 'capex' ? 'CapEx Share' : formatMonth(c.month)}</span>
                       ${cap ? `<div class="cell-sub">${esc(cap.description)}</div>` : ''}
                     </td>
-                    <td class="small">${esc(c.paidBy || 'Owner')}</td>
+                    <td class="small">${esc(c.paidBy || 'Owner')}${c.paidToFlat ? `<div class="cell-sub" style="color:var(--capex);font-weight:600;">→ To Owner ${esc(c.paidToFlat)}</div>` : ''}</td>
                     <td><div class="small fw-600">${esc(c.mode || '—')}</div>${c.reference ? `<div class="cell-sub">${esc(c.reference)}</div>` : ''}</td>
                     <td class="text-right fw-800 money text-success">${formatINR(c.amount)}</td>
                     ${state.isAdmin ? `
@@ -859,6 +859,12 @@
             </div>
           </div>
 
+          <div class="field hidden" id="cfPaidToWrap">
+            <label>Paid To (Recipient — Trustee or Paying Owner)</label>
+            <select id="cfPaidTo" class="select"></select>
+            <div class="field-hint" id="cfPaidToHint"></div>
+          </div>
+
           <div class="form-row-2">
             <div class="field">
               <label>Payment Mode</label>
@@ -893,11 +899,36 @@
         const paidEl = document.getElementById('cfPaidBy');
         const hintEl = document.getElementById('cfRateHint');
         const paidHint = document.getElementById('cfPaidByHint');
+        const paidToWrap = document.getElementById('cfPaidToWrap');
+        const paidToSel = document.getElementById('cfPaidTo');
+        const paidToHint = document.getElementById('cfPaidToHint');
+
+        function populatePaidTo(selectedVal) {
+          const exp = capexExps.find((e) => e.id === capSel.value);
+          const ownerPayments = exp ? Calc.getOwnerPayments(exp) : [];
+          const opts = [`<option value="">Trustee / Apartment Fund</option>`];
+          ownerPayments.forEach((p) => {
+            const oName = flatMap[p.flatNo]?.ownerName || p.flatNo;
+            opts.push(`<option value="${p.flatNo}">Owner ${p.flatNo} — ${esc(oName)} (Paid ${formatINR(p.amount, 0)})</option>`);
+          });
+          paidToSel.innerHTML = opts.join('');
+          paidToSel.value = selectedVal || '';
+          updatePaidToHint();
+        }
+
+        function updatePaidToHint() {
+          if (paidToSel.value) {
+            paidToHint.textContent = `Paid directly to Owner ${paidToSel.value} — reduces their pending reimbursement and does not add to Trustee Balance.`;
+          } else {
+            paidToHint.textContent = 'Received by Trustee / Apartment Fund (increases Trustee Balance).';
+          }
+        }
 
         function syncUI(updateAmt) {
           const isCap = typeEl.value === 'capex';
           capWrap.classList.toggle('hidden', !isCap);
           monWrap.classList.toggle('hidden', isCap);
+          paidToWrap.classList.toggle('hidden', !isCap);
           if (isCap) {
             paidEl.value = 'Owner';
             paidEl.disabled = true;
@@ -909,14 +940,18 @@
               hintEl.textContent = sh ? `Owner share: ${formatINR(sh.due)} • Pending: ${formatINR(sh.pending)}` : 'Flat not selected in this CapEx.';
               if (updateAmt && sh && !isEdit) amtEl.value = sh.pending > 0 ? sh.pending : sh.due;
             }
+            populatePaidTo(updateAmt ? '' : (c.paidToFlat || ''));
           } else {
             paidEl.disabled = false;
             paidHint.textContent = '';
+            paidToSel.value = '';
             const r = Calc.getRateForMonth(state.db, monthEl.value);
             hintEl.textContent = `Fixed rate for ${formatMonth(monthEl.value)}: ${formatINR(r)}`;
             if (updateAmt && !isEdit) amtEl.value = r;
           }
         }
+
+        paidToSel.onchange = updatePaidToHint;
 
         typeEl.onchange = () => syncUI(true);
         monthEl.onchange = () => syncUI(true);
@@ -940,6 +975,7 @@
             flatNo: flatEl.value,
             month: typeEl.value === 'capex' ? (document.getElementById('cfReceiptDate').value.slice(0, 7)) : monthEl.value,
             capexId: typeEl.value === 'capex' ? capSel.value : null,
+            paidToFlat: typeEl.value === 'capex' ? (paidToSel.value || null) : null,
             amount: Calc.round2(amt),
             receiptDate: document.getElementById('cfReceiptDate').value,
             paidBy: typeEl.value === 'capex' ? 'Owner' : paidEl.value,
@@ -1540,6 +1576,7 @@
                         ${or.offsetAmount > 0 ? ` − Own Share Offset: <strong>${formatINR(or.offsetAmount)}</strong>` : ''}
                         = Net Reimbursable: <strong>${formatINR(or.reimbursableAmount)}</strong>
                         • Reimbursed: <strong class="text-success">${formatINR(or.reimbursedTotal)}</strong>
+                        ${or.directReceivedTotal > 0 ? ` • Direct from Owners: <strong class="text-success">${formatINR(or.directReceivedTotal)}</strong>` : ''}
                         • Balance Payable: <strong class="${or.reimbursementPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(or.reimbursementPending)}</strong>
                       </div>
                     </div>
@@ -1548,19 +1585,29 @@
                     ` : ''}
                   </div>
 
-                  ${or.payouts.length ? `
+                  ${(or.payouts.length || (or.directCollections && or.directCollections.length)) ? `
                     <div class="table-wrap mt-2">
                       <table>
-                        <thead><tr><th>Payout Date</th><th>Mode</th><th>Reference</th><th>Receipt</th><th class="text-right">Amount Paid</th>${state.isAdmin ? '<th></th>' : ''}</tr></thead>
+                        <thead><tr><th>Date</th><th>Source / Mode</th><th>Reference</th><th>Receipt</th><th class="text-right">Amount</th>${state.isAdmin ? '<th></th>' : ''}</tr></thead>
                         <tbody>
                           ${or.payouts.map((p) => `
                             <tr>
                               <td class="fw-600">${formatDate(p.date)}</td>
-                              <td class="small">${esc(p.mode)}</td>
+                              <td class="small">Trustee • ${esc(p.mode)}</td>
                               <td class="small">${esc(p.reference || '—')}${p.remarks ? `<div class="cell-sub">${esc(p.remarks)}</div>` : ''}</td>
                               <td>${renderBillBadge(p.billImages, `Reimbursement ${or.flatNo}`)}</td>
                               <td class="text-right fw-700 money text-success">${formatINR(p.amount)}</td>
                               ${state.isAdmin ? `<td class="text-right"><button class="btn btn-sm btn-icon btn-danger-outline" data-del-reimb="${p.id}" title="Delete payout">${ICONS.trash}</button></td>` : ''}
+                            </tr>
+                          `).join('')}
+                          ${(or.directCollections || []).map((dc) => `
+                            <tr>
+                              <td class="fw-600">${formatDate(dc.receiptDate)}</td>
+                              <td class="small"><span class="badge badge-teal">Direct from ${esc(dc.flatNo)}</span> • ${esc(dc.mode)}</td>
+                              <td class="small">${esc(dc.reference || '—')}${dc.remarks ? `<div class="cell-sub">${esc(dc.remarks)}</div>` : ''}</td>
+                              <td class="xs muted">Direct transfer</td>
+                              <td class="text-right fw-700 money text-success">${formatINR(dc.amount)}</td>
+                              ${state.isAdmin ? '<td></td>' : ''}
                             </tr>
                           `).join('')}
                         </tbody>

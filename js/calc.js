@@ -114,8 +114,9 @@
     const totalCollectedFromOwners = round2(shares.reduce((s, x) => s + x.cashPaid, 0));
     const totalPendingFromOwners = round2(shares.reduce((s, x) => s + x.pending, 0));
 
-    // Per-owner reimbursement summaries (supports 1, 2, 3+ paying owners)
+    // Per-owner reimbursement summaries (supports 1, 2, 3+ paying owners + direct-to-owner collections)
     const allPayouts = (db.reimbursements || []).filter((r) => r.expenseId === exp.id);
+    const allCapexCols = (db.collections || []).filter((c) => c.type === 'capex' && c.capexId === exp.id);
     const ownerReimbursements = ownerPayments.map((p) => {
       const due = shareMap[p.flatNo] || 0;
       const offsetAmt = offsetPayer ? Math.min(due, p.amount) : 0;
@@ -124,13 +125,16 @@
         if (r.toFlat) return r.toFlat === p.flatNo;
         return ownerPayments.length === 1;
       });
+      const directColsForOwner = allCapexCols.filter((c) => c.paidToFlat === p.flatNo);
+      const directReceivedTotal = round2(directColsForOwner.reduce((s, c) => s + (Number(c.amount) || 0), 0));
       const paidForOwner = round2(payoutsForOwner.reduce((s, r) => s + (Number(r.amount) || 0), 0));
-      const pendingForOwner = Math.max(0, round2(netReimb - paidForOwner));
+      const settledForOwner = round2(paidForOwner + directReceivedTotal);
+      const pendingForOwner = Math.max(0, round2(netReimb - settledForOwner));
       const statusForOwner = netReimb <= 0.01
         ? 'Offset Only'
         : pendingForOwner <= 0.01
           ? 'Reimbursed'
-          : paidForOwner > 0
+          : settledForOwner > 0
             ? 'Partial'
             : 'Pending';
       return {
@@ -140,7 +144,10 @@
         offsetAmount: offsetAmt,
         reimbursableAmount: netReimb,
         payouts: payoutsForOwner,
+        directCollections: directColsForOwner,
+        directReceivedTotal,
         reimbursedTotal: paidForOwner,
+        settledTotal: settledForOwner,
         reimbursementPending: pendingForOwner,
         status: statusForOwner
       };
@@ -149,6 +156,7 @@
     const payerShare = round2(ownerReimbursements.reduce((s, x) => s + x.offsetAmount, 0));
     const reimbursableAmount = round2(ownerReimbursements.reduce((s, x) => s + x.reimbursableAmount, 0));
     const reimbursedTotal = round2(allPayouts.reduce((s, r) => s + (Number(r.amount) || 0), 0));
+    const directReimbursedTotal = round2(ownerReimbursements.reduce((s, x) => s + x.directReceivedTotal, 0));
     const reimbursementPending = isOwnerPaid
       ? round2(ownerReimbursements.reduce((s, x) => s + x.reimbursementPending, 0))
       : 0;
@@ -156,7 +164,7 @@
       ? 'Trustee Paid'
       : reimbursementPending <= 0.01
         ? 'Reimbursed'
-        : reimbursedTotal > 0
+        : (reimbursedTotal + directReimbursedTotal) > 0
           ? 'Partial'
           : 'Pending';
 
@@ -300,6 +308,8 @@
     const totalCollections = round2(collections.reduce((s, c) => s + (Number(c.amount) || 0), 0));
     const maintCollections = round2(collections.filter((c) => c.type !== 'capex').reduce((s, c) => s + (Number(c.amount) || 0), 0));
     const capexCollections = round2(collections.filter((c) => c.type === 'capex').reduce((s, c) => s + (Number(c.amount) || 0), 0));
+    const directToOwnerCollections = round2(collections.filter((c) => c.type === 'capex' && !!c.paidToFlat).reduce((s, c) => s + (Number(c.amount) || 0), 0));
+    const collectionsToTrustee = round2(totalCollections - directToOwnerCollections);
 
     const totalExpensesBooked = round2(expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0));
     const maintExpenses = round2(expenses.filter((e) => !e.isCapital).reduce((s, e) => s + (Number(e.amount) || 0), 0));
@@ -309,11 +319,13 @@
 
     const totalReimbursementsPaid = round2(reimbursements.reduce((s, r) => s + (Number(r.amount) || 0), 0));
 
-    const trusteeBalance = round2(openingBalance + totalCollections - expensesPaidByTrustee - totalReimbursementsPaid);
+    // Direct-to-owner CapEx payments go straight to the paying owner (not into Trustee balance)
+    const trusteeBalance = round2(openingBalance + collectionsToTrustee - expensesPaidByTrustee - totalReimbursementsPaid);
 
-    // Cash vs Bank/UPI movement estimate (excluding opening balance which can be bank/total)
-    const cashIn = round2(collections.filter((c) => isCashMode(c.mode)).reduce((s, c) => s + (Number(c.amount) || 0), 0));
-    const bankIn = round2(totalCollections - cashIn);
+    // Cash vs Bank/UPI movement estimate (excluding direct-to-owner transfers)
+    const trusteeCols = collections.filter((c) => !(c.type === 'capex' && !!c.paidToFlat));
+    const cashIn = round2(trusteeCols.filter((c) => isCashMode(c.mode)).reduce((s, c) => s + (Number(c.amount) || 0), 0));
+    const bankIn = round2(collectionsToTrustee - cashIn);
     const cashOutExp = round2(expenses.filter((e) => e.paidByType !== 'Owner' && isCashMode(e.mode)).reduce((s, e) => s + (Number(e.amount) || 0), 0));
     const cashOutReimb = round2(reimbursements.filter((r) => isCashMode(r.mode)).reduce((s, r) => s + (Number(r.amount) || 0), 0));
     const cashNetMovement = round2(cashIn - cashOutExp - cashOutReimb);
@@ -339,6 +351,8 @@
     return {
       openingBalance,
       totalCollections,
+      collectionsToTrustee,
+      directToOwnerCollections,
       maintCollections,
       capexCollections,
       totalExpensesBooked,
