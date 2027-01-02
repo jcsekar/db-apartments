@@ -19,10 +19,10 @@
     { id: 'home', label: 'Home', title: 'Home Dashboard', icon: ICONS.home, mobile: true },
     { id: 'collections', label: 'Collections', title: 'Collections Ledger', icon: ICONS.wallet, mobile: true },
     { id: 'expenses', label: 'Expenses', title: 'Expenses & Bills', icon: ICONS.receipt, mobile: true },
-    { id: 'capex', label: 'CapEx', title: 'CapEx & Reimbursements', icon: ICONS.capex, mobile: true },
+    { id: 'capex', label: 'CapEx', title: 'CapEx', icon: ICONS.capex, mobile: true },
     { id: 'pending', label: 'Pending', title: 'Pending Dues', icon: ICONS.alert, mobile: true },
-    { id: 'reports', label: 'Reports', title: 'Head-wise & Period Reports', icon: ICONS.chart, mobile: false },
-    { id: 'flats', label: 'Flats', title: 'Flats, Owners & Tenants', icon: ICONS.building, mobile: false },
+    { id: 'reports', label: 'Reports', title: 'Reports', icon: ICONS.chart, mobile: false },
+    { id: 'flats', label: 'Flats', title: 'Flats & Owners', icon: ICONS.building, mobile: false },
     { id: 'settings', label: 'Settings', title: 'Admin, Heads & Sync', icon: ICONS.settings, mobile: false }
   ];
 
@@ -153,6 +153,15 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
+  function openFlatDues(flatNo) {
+    state.pendingTab = 'summary';
+    navigate('pending');
+    const row = document.querySelector(`[data-pending-flat="${flatNo}"]`);
+    if (!row) return;
+    row.classList.add('row-focus');
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }
+
   function updateTopIndicators() {
     const netPill = document.getElementById('netStatusPill');
     const netText = document.getElementById('netStatusText');
@@ -189,7 +198,7 @@
 
     const navInfo = NAV_ITEMS.find((n) => n.id === state.view) || NAV_ITEMS[0];
     document.getElementById('pageTitle').textContent = navInfo.title;
-    document.getElementById('pageSubtitle').textContent = `${aptName} • ${state.isAdmin ? 'Admin Edit Mode' : 'Read-Only Resident View'}`;
+    document.getElementById('pageSubtitle').textContent = `${aptName} • ${state.isAdmin ? 'Admin Edit Mode' : 'Resident View'}`;
 
     const admin = state.db?.settings?.admin || {};
     const chip = document.getElementById('sidebarAdminChip');
@@ -212,7 +221,7 @@
       let badge = '';
       if (item.id === 'pending' && pendingFlatsCount > 0) badge = `<span class="nav-badge">${pendingFlatsCount}</span>`;
       if (item.id === 'capex' && reimbPendingCount > 0) badge = `<span class="nav-badge" style="background:rgba(99,102,241,0.35);color:#e0e7ff;">${reimbPendingCount}</span>`;
-      return `<button type="button" class="nav-item ${state.view === item.id ? 'active' : ''}" data-nav="${item.id}">${item.icon}<span>${item.label}</span>${badge}</button>`;
+      return `<button type="button" class="nav-item ${state.view === item.id ? 'active' : ''}" data-nav="${item.id}" ${state.view === item.id ? 'aria-current="page"' : ''}>${item.icon}<span>${item.label}</span>${badge}</button>`;
     }).join('');
 
     const bottomNav = document.getElementById('bottomNav');
@@ -221,12 +230,12 @@
       { id: 'collections', label: 'Collect', icon: ICONS.wallet },
       { id: 'expenses', label: 'Expenses', icon: ICONS.receipt },
       { id: 'reports', label: 'Reports', icon: ICONS.chart },
-      { id: 'more', label: 'More', icon: ICONS.building }
+      { id: 'more', label: 'More', icon: ICONS.more }
     ];
     const isMoreActive = ['capex', 'pending', 'flats', 'settings'].includes(state.view);
     bottomNav.innerHTML = mobileItems.map((item) => {
       const act = item.id === 'more' ? isMoreActive : state.view === item.id;
-      return `<button type="button" class="bnav-item ${act ? 'active' : ''}" data-bnav="${item.id}">${item.icon}<span>${item.label}</span></button>`;
+      return `<button type="button" class="bnav-item ${act ? 'active' : ''}" data-bnav="${item.id}" ${act ? 'aria-current="page"' : ''}>${item.icon}<span>${item.label}</span>${item.id === 'more' && pendingFlatsCount > 0 ? `<span class="bnav-badge" aria-label="${pendingFlatsCount} flats with pending dues">${pendingFlatsCount}</span>` : ''}</button>`;
     }).join('');
 
     sidebarNav.querySelectorAll('[data-nav]').forEach((btn) => {
@@ -396,6 +405,43 @@
     ta.remove();
   }
 
+  // Wide tables become readable cards on phones: each cell carries its column label.
+  const KEY_COLUMNS = ['Amount', 'Total Pending', 'Total (₹)'];
+  const WIDE_COLUMNS = ['Description / Vendor', 'Description', 'Action', 'Actions'];
+
+  function enhanceTables(root) {
+    root.querySelectorAll('.table-wrap > table:not(.matrix-table)').forEach((table) => {
+      const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent.trim());
+      if (heads.length < 5) return;
+      table.classList.add('stack-table');
+      table.querySelectorAll('tbody tr, tfoot tr').forEach((tr) => {
+        let col = 0;
+        Array.from(tr.cells).forEach((td) => {
+          const span = td.colSpan || 1;
+          const label = span === 1 ? (heads[col] || '') : '';
+          const text = td.textContent.trim();
+          const val = document.createElement('div');
+          val.className = 'cell-val';
+          while (td.firstChild) val.appendChild(td.firstChild);
+          td.appendChild(val);
+          td.dataset.label = label;
+          if (KEY_COLUMNS.includes(label)) td.classList.add('cell-key');
+          if (WIDE_COLUMNS.includes(label)) td.classList.add('cell-wide');
+          if (!val.querySelector('button, img, input, select') && (!text || text === '—' || text === 'No bill')) td.classList.add('cell-blank');
+          col += span;
+        });
+      });
+    });
+  }
+
+  function enhanceKeyboard(root) {
+    root.querySelectorAll('[role="button"][tabindex]').forEach((node) => {
+      node.onkeydown = (e) => {
+        if (e.target === node && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); node.click(); }
+      };
+    });
+  }
+
   /* -------------------- Master Render -------------------- */
 
   function render() {
@@ -414,6 +460,10 @@
       default: renderHome(el);
     }
     bindBillViewers(el);
+    enhanceTables(el);
+    enhanceKeyboard(el);
+    const activePreset = el.querySelector('.preset-btn.active');
+    if (activePreset) activePreset.parentElement.scrollLeft = activePreset.offsetLeft - activePreset.parentElement.offsetLeft - 16;
   }
 
   /* ==================== 1. HOME DASHBOARD ==================== */
@@ -457,51 +507,35 @@
       <section class="hero-card">
         <div class="hero-top">
           <div>
-            <div class="hero-label">Available Balance with Trustee • ${esc(state.db.settings.apartmentName)}</div>
+            <h2 class="hero-label">Available Balance with Trustee</h2>
             <div class="hero-amount">${formatINR(s.trusteeBalance)}</div>
-            <div class="hero-sub">Trustee: <strong>${esc(admin.name || '—')}</strong> (${esc(admin.flatNo || '—')}) • Fixed Rate: <strong>${formatINR(s.currentRate)}/month</strong> • 8 Owners (3 Tenants)</div>
-          </div>
-          <div class="hero-meta-chips">
-            <div class="hero-chip">
-              <span>Payable to Owners (Reimb.)</span>
-              <strong>${formatINR(s.pendingReimbursements)}</strong>
-            </div>
-            <div class="hero-chip">
-              <span>Net Free Balance</span>
-              <strong>${formatINR(s.netCommittedBalance)}</strong>
-            </div>
-            <div class="hero-chip">
-              <span>All Pending Dues</span>
-              <strong>${formatINR(s.pendingSummary.totalPending)}</strong>
+            <div class="hero-sub">
+              <span>Trustee: <strong>${esc(admin.name || '—')}</strong> (${esc(admin.flatNo || '—')})</span>
+              <span>Fixed Rate: <strong>${formatINR(s.currentRate)}/month</strong></span>
+              <span>${s.pendingSummary.ownerCount} Owners (${s.pendingSummary.tenantCount} Tenants)</span>
             </div>
           </div>
-        </div>
-        <div class="hero-formula">
-          <div class="formula-item"><span>Opening Balance</span><strong>${formatINR(s.openingBalance)}</strong></div>
-          <div class="formula-item"><span>+ Total Collections</span><strong>${formatINR(s.totalCollections)}</strong></div>
-          <div class="formula-item"><span>− Trustee Expenses</span><strong>${formatINR(s.expensesPaidByTrustee)}</strong></div>
-          <div class="formula-item"><span>− Reimbursements Paid</span><strong>${formatINR(s.totalReimbursementsPaid)}</strong></div>
         </div>
       </section>
 
       <!-- KPI Cards -->
       <section class="kpi-grid">
-        <div class="kpi-card accent-danger" data-go="pending">
+        <div class="kpi-card accent-danger" role="button" tabindex="0" data-go="pending">
           <div class="kpi-label">Maint. Pending</div>
           <div class="kpi-value text-danger">${formatINR(s.pendingSummary.totalMaintPending)}</div>
           <div class="kpi-note">${s.pendingSummary.flats.filter((f) => f.maintPending > 0.01).length} of 8 flats pending</div>
         </div>
-        <div class="kpi-card accent-capex" data-go="capex">
-          <div class="kpi-label">CapEx Pending (Owners)</div>
+        <div class="kpi-card accent-capex" role="button" tabindex="0" data-go="capex">
+          <div class="kpi-label">CapEx Pending</div>
           <div class="kpi-value text-capex">${formatINR(s.pendingSummary.totalCapexPending)}</div>
           <div class="kpi-note">Owners only • Not tenants</div>
         </div>
-        <div class="kpi-card accent-success" data-go="collections">
+        <div class="kpi-card accent-success" role="button" tabindex="0" data-go="collections">
           <div class="kpi-label">${formatMonth(cm)} Collected</div>
           <div class="kpi-value text-success">${formatINR(s.cmCollections)}</div>
           <div class="kpi-note">By date of receipt</div>
         </div>
-        <div class="kpi-card accent-warn" data-go="reports">
+        <div class="kpi-card accent-warn" role="button" tabindex="0" data-go="reports">
           <div class="kpi-label">${formatMonth(cm)} Expenses</div>
           <div class="kpi-value">${formatINR(s.cmExpenses)}</div>
           <div class="kpi-note">${cmHeadwise.count} bills this month</div>
@@ -528,18 +562,18 @@
         <div class="card-header">
           <div>
             <h2 class="card-title">${ICONS.building} Flats Status (F1–T2)</h2>
-            <div class="card-subtitle">${s.pendingSummary.ownerCount - s.pendingSummary.tenantCount} Owner-occupied • ${s.pendingSummary.tenantCount} Tenant-occupied • Tap any flat to view dues</div>
+            <div class="card-subtitle">${s.pendingSummary.ownerCount - s.pendingSummary.tenantCount} Owner-occupied • ${s.pendingSummary.tenantCount} Tenant-occupied</div>
           </div>
-          <button type="button" class="btn btn-sm" data-go="flats">Manage Flats</button>
+          <button type="button" class="btn btn-sm" data-go="flats">${state.isAdmin ? 'Manage Flats' : 'View Flats'}</button>
         </div>
         <div class="flat-strip">
           ${s.pendingSummary.flats.map((f) => {
-            const cls = f.totalPending <= 0.01 ? 'paid' : (f.maintPending > 0 && f.maintPaid > 0 ? 'partial' : 'pending');
+            const cls = f.totalPending <= 0.01 ? 'paid' : (f.totalPending <= s.currentRate * 1.5 ? 'partial' : 'pending');
             return `
               <button type="button" class="flat-tile ${cls}" data-flat-go="${f.flatNo}">
                 <div class="flat-tile-top">
                   <span class="flat-no-badge">${f.flatNo}</span>
-                  <span class="xs fw-700">${f.occupiedBy === 'Tenant' ? 'T' : 'O'}</span>
+                  <span class="flat-occ">${f.occupiedBy === 'Tenant' ? 'Tenant' : 'Owner'}</span>
                 </div>
                 <div class="flat-owner-mini" title="${esc(f.ownerName)}">${esc(f.ownerName)}</div>
                 <div class="flat-status-amt ${f.totalPending <= 0.01 ? 'text-success' : 'text-danger'}">
@@ -571,15 +605,15 @@
           <div class="card-header">
             <div>
               <h2 class="card-title">${ICONS.receipt} Head-wise • ${formatMonth(cm)}</h2>
-              <div class="card-subtitle">Tap Report for any custom period</div>
+              <div class="card-subtitle">Open the full report for any other period</div>
             </div>
             <button type="button" class="btn btn-sm" data-go="reports">Full Report</button>
           </div>
           <div class="donut-wrap">
-            ${Charts.renderDonutSVG(cmHeadwise.rows, cmHeadwise.grandTotal, formatMonth(cm).split(' ')[0])}
+            ${cmHeadwise.rows.length ? Charts.renderDonutSVG(cmHeadwise.rows, cmHeadwise.grandTotal, formatMonth(cm).split(' ')[0]) : ''}
             <div class="head-legend">
               ${cmHeadwise.rows.length ? cmHeadwise.rows.slice(0, 5).map((r) => `
-                <div class="head-bar-row" data-go="reports">
+                <div class="head-bar-row" role="button" tabindex="0" data-go="reports">
                   <div class="head-bar-top">
                     <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;min-width:0;">
                       <span class="color-dot" style="background:${r.color};"></span>
@@ -648,7 +682,7 @@
     `;
 
     el.querySelectorAll('[data-go]').forEach((node) => node.onclick = () => navigate(node.dataset.go));
-    el.querySelectorAll('[data-flat-go]').forEach((node) => node.onclick = () => navigate('pending'));
+    el.querySelectorAll('[data-flat-go]').forEach((node) => node.onclick = () => openFlatDues(node.dataset.flatGo));
     const qaCol = document.getElementById('qaAddCol'); if (qaCol) qaCol.onclick = () => openCollectionModal();
     const qaExp = document.getElementById('qaAddExp'); if (qaExp) qaExp.onclick = () => openExpenseModal();
     const qaExcel = document.getElementById('qaExcel'); if (qaExcel) qaExcel.onclick = () => doExcelExport();
@@ -676,7 +710,7 @@
       </div>
 
       <div class="card">
-        <div class="filter-group">
+        <div class="filter-group filter-fields">
           <div class="field"><label>From Date (Receipt)</label><input type="date" class="input input-inline" id="colFromInput" value="${state.colFrom}" /></div>
           <div class="field"><label>To Date (Receipt)</label><input type="date" class="input input-inline" id="colToInput" value="${state.colTo}" /></div>
           <div class="field"><label>Flat</label>
@@ -1025,7 +1059,7 @@
       </div>
 
       <div class="card">
-        <div class="filter-group">
+        <div class="filter-group filter-fields">
           <div class="field"><label>From Date</label><input type="date" class="input input-inline" id="expFromInput" value="${state.expFrom}" /></div>
           <div class="field"><label>To Date</label><input type="date" class="input input-inline" id="expToInput" value="${state.expTo}" /></div>
           <div class="field"><label>Head</label>
@@ -1041,7 +1075,7 @@
               <option value="Capital" ${state.expType === 'Capital' ? 'selected' : ''}>Capital (Owners Only)</option>
             </select>
           </div>
-          <div class="field" style="flex:1;min-width:150px;"><label>Search</label><input type="search" class="input" id="expSearchInput" placeholder="Vendor, description, ref…" value="${esc(state.expSearch)}" /></div>
+          <div class="field field-grow"><label>Search</label><input type="search" class="input" id="expSearchInput" placeholder="Vendor, description, ref…" value="${esc(state.expSearch)}" /></div>
         </div>
       </div>
 
@@ -1076,7 +1110,7 @@
                     <td><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;"><span class="color-dot" style="background:${h.color};"></span>${esc(h.name)}</span></td>
                     <td>
                       <div class="cell-main">${esc(e.description)}</div>
-                      <div class="cell-sub">${esc(e.vendor || '—')}${e.reference ? ' • Ref: ' + esc(e.reference) : ''}</div>
+                      <div class="cell-sub">${[e.vendor ? esc(e.vendor) : '', e.reference ? 'Ref: ' + esc(e.reference) : ''].filter(Boolean).join(' • ')}</div>
                     </td>
                     <td><span class="badge ${e.isCapital ? 'badge-capex' : 'badge-neutral'}">${e.isCapital ? 'Capital (Owners)' : 'Maintenance'}</span></td>
                     <td class="small">
@@ -1775,10 +1809,10 @@
               </thead>
               <tbody>
                 ${p.flats.map((f) => `
-                  <tr>
+                  <tr data-pending-flat="${f.flatNo}">
                     <td><span class="badge ${f.totalPending <= 0.01 ? 'badge-success' : 'badge-danger'}">${f.flatNo}</span></td>
                     <td><div class="cell-main">${esc(f.ownerName)}</div>${f.ownerPhone ? `<div class="cell-sub">${esc(f.ownerPhone)}</div>` : ''}</td>
-                    <td>${f.tenantName ? `<div class="small fw-600">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : '<span class="xs muted">Owner staying</span>'}</td>
+                    <td>${f.tenantName ? `<div class="small fw-600">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : (f.occupiedBy === 'Tenant' ? '<span class="xs muted">Tenant (name not added)</span>' : '<span class="xs muted">Owner staying</span>')}</td>
                     <td class="text-right">
                       <div class="fw-700 money ${f.maintPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(f.maintPending)}</div>
                       ${f.unpaidMonths.length ? `<div class="cell-sub">${f.unpaidMonths.map((m) => formatMonth(m.month).split(' ')[0]).join(', ')}</div>` : ''}
@@ -1788,7 +1822,7 @@
                     <td class="text-right fw-700 money ${f.reimbReceivable > 0.01 ? 'text-warn' : 'muted'}">${f.reimbReceivable > 0.01 ? formatINR(f.reimbReceivable) : '—'}</td>
                     <td class="text-right">
                       <div class="row-actions">
-                        ${f.totalPending > 0.01 ? `<button type="button" class="btn btn-sm btn-icon" data-remind-flat="${f.flatNo}" title="Copy WhatsApp reminder">${ICONS.copy}</button>` : ''}
+                        ${f.totalPending > 0.01 ? `<button type="button" class="btn btn-sm btn-icon" data-remind-flat="${f.flatNo}" title="Copy WhatsApp reminder" aria-label="Copy WhatsApp reminder for ${f.flatNo}">${ICONS.copy}<span class="show-sm">Copy reminder</span></button>` : ''}
                         ${state.isAdmin && f.maintPending > 0.01 ? `<button type="button" class="btn btn-sm btn-primary" data-quick-pay="${f.flatNo}" data-pay-month="${f.unpaidMonths[0]?.month || currentMonthISO()}" data-pay-amt="${f.unpaidMonths[0]?.pending || Calc.getCurrentRate(state.db)}">Pay</button>` : ''}
                       </div>
                     </td>
@@ -1810,7 +1844,7 @@
       ` : `
         <section class="card">
           <div class="table-wrap">
-            <table>
+            <table class="matrix-table">
               <thead>
                 <tr>
                   <th>Flat</th>
@@ -1823,7 +1857,7 @@
                 ${p.flats.map((f) => `
                   <tr>
                     <td class="fw-800">${f.flatNo}</td>
-                    <td><div class="cell-main">${esc(f.ownerName)}</div><div class="cell-sub">${f.tenantName ? 'Tenant: ' + esc(f.tenantName) : 'Owner occupied'}</div></td>
+                    <td><div class="cell-main">${esc(f.ownerName)}</div><div class="cell-sub">${f.tenantName ? 'Tenant: ' + esc(f.tenantName) : (f.occupiedBy === 'Tenant' ? 'Tenant (name not added)' : 'Owner occupied')}</div></td>
                     ${f.monthRows.map((mr) => `
                       <td><div class="mx-cell ${mr.status === 'Paid' ? 'mx-paid' : mr.status === 'Partial' ? 'mx-partial' : 'mx-pending'}">${mr.status === 'Paid' ? 'Paid ✓' : 'Due ' + formatINR(mr.pending, 0)}</div></td>
                     `).join('')}
@@ -1886,10 +1920,10 @@
       </div>
 
       <div class="card">
-        <div class="filter-group">
-          <div class="field"><label>Specified Period — From Date</label><input type="date" class="input input-inline" id="repFromInput" value="${state.reportFrom}" /></div>
+        <div class="filter-group filter-fields">
+          <div class="field"><label>From Date</label><input type="date" class="input input-inline" id="repFromInput" value="${state.reportFrom}" /></div>
           <div class="field"><label>To Date</label><input type="date" class="input input-inline" id="repToInput" value="${state.reportTo}" /></div>
-          <div class="small muted" style="align-self:flex-end;padding-bottom:8px;">Showing: <strong style="color:var(--ink);">${periodLabel}</strong></div>
+          <div class="small muted filter-note">Showing: <strong style="color:var(--ink);">${periodLabel}</strong></div>
         </div>
       </div>
 
@@ -1920,7 +1954,7 @@
               ${Charts.renderDonutSVG(pHW.rows, pHW.grandTotal, 'Period Total')}
               <div class="head-legend">
                 ${pHW.rows.length ? pHW.rows.map((r) => `
-                  <div class="head-bar-row" data-drill-head="${r.headId}">
+                  <div class="head-bar-row" role="button" tabindex="0" data-drill-head="${r.headId}">
                     <div class="head-bar-top">
                       <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;"><span class="color-dot" style="background:${r.color};"></span>${esc(r.name)}</span>
                       <span class="money"><strong>${formatINR(r.total)}</strong> <span class="xs muted">(${r.pct}%)</span></span>
@@ -2060,7 +2094,7 @@
               </table>
             </div>
           `,
-          onMount: (root) => bindBillViewers(root)
+          onMount: (root) => { bindBillViewers(root); enhanceTables(root); }
         });
       };
     });
@@ -2107,7 +2141,7 @@
                 <tr data-row-flat="${f.flatNo}" style="cursor:pointer;" title="Click to edit ${f.flatNo}">
                   <td><span class="badge badge-neutral" style="font-size:13px;padding:4px 10px;">${f.flatNo}</span></td>
                   <td><div class="cell-main">${esc(f.ownerName)}</div>${f.ownerPhone ? `<div class="cell-sub">${esc(f.ownerPhone)}</div>` : ''}</td>
-                  <td>${f.tenantName ? `<div class="cell-main">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : '<span class="muted small">—</span>'}</td>
+                  <td>${f.tenantName ? `<div class="cell-main">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : (f.occupiedBy === 'Tenant' ? '<span class="xs muted">Name not added</span>' : '<span class="muted small">—</span>')}</td>
                   <td><span class="badge ${f.occupiedBy === 'Tenant' ? 'badge-warn' : 'badge-success'}">${f.occupiedBy === 'Tenant' ? 'Tenant' : 'Owner'}</span></td>
                   <td class="text-right fw-700 money ${f.maintPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(f.maintPending)}</td>
                   <td class="text-right fw-700 money ${f.capexPending > 0.01 ? 'text-capex' : 'muted'}">${formatINR(f.capexPending)}</td>
@@ -2227,6 +2261,7 @@
       `,
       footerHTML: `<button type="button" class="btn" id="bfCancel">Cancel</button><button type="submit" form="bulkFlatsForm" class="btn btn-primary">Save All 8 Flats</button>`,
       onMount: (root) => {
+        enhanceTables(root);
         // Typing a tenant name auto-switches occupancy dropdown to Tenant
         root.querySelectorAll('[data-bf-tenant]').forEach((inp) => {
           inp.oninput = () => {
@@ -2488,7 +2523,7 @@
             <button type="submit" class="btn btn-primary btn-sm">${ICONS.plus}<span>Add Head</span></button>
           </form>
           <div class="table-wrap">
-            <table>
+            <table class="heads-table">
               <thead><tr><th>Color</th><th>Head Name</th><th>Type</th><th class="text-right">Action</th></tr></thead>
               <tbody>
                 ${heads.map((h) => `

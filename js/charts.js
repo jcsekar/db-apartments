@@ -55,8 +55,13 @@
       return { ym, label: formatMonthShort(ym), col, exp };
     });
 
-    const maxVal = Math.max(1000, ...data.flatMap((d) => [d.col, d.exp]));
-    const W = 480;
+    // Round the axis up to a clean step so gridline labels stay readable
+    const rawMax = Math.max(1000, ...data.flatMap((d) => [d.col, d.exp]));
+    const mag = Math.pow(10, Math.floor(Math.log10(rawMax / 4)));
+    const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].map((m) => m * mag).find((v) => v * 4 >= rawMax);
+    const maxVal = step * 4;
+    // Draw close to 1:1 on phones so chart text is not scaled down
+    const W = window.innerWidth < 640 ? 330 : 480;
     const H = 190;
     const padL = 52;
     const padR = 14;
@@ -69,8 +74,8 @@
 
     const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
       const y = padT + chartH * (1 - t);
-      const val = Math.round((maxVal * t) / 1000);
-      const lbl = t === 0 ? '₹0' : `₹${val}k`;
+      const val = maxVal * t;
+      const lbl = val < 1000 ? `₹${Math.round(val)}` : `₹${Number((val / 1000).toFixed(2))}k`;
       return `
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3" />
         <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${lbl}</text>

@@ -31,6 +31,7 @@
     sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
     shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
   };
 
@@ -49,12 +50,21 @@
   }
 
   let activeEscHandler = null;
+  let focusBeforeModal = null;
+
+  // While a dialog is open, the page behind it cannot be tabbed into or clicked
+  function setPageInert(on) {
+    document.querySelectorAll('.app-shell, #bottomNav').forEach((node) => { node.inert = on; });
+  }
 
   function closeModal() {
     const root = document.getElementById('modalRoot');
     if (root) root.innerHTML = '';
     activeEscHandler = null;
     document.body.style.overflow = '';
+    setPageInert(false);
+    if (focusBeforeModal && focusBeforeModal.isConnected) focusBeforeModal.focus({ preventScroll: true });
+    focusBeforeModal = null;
   }
 
   function closeLightbox() {
@@ -81,9 +91,10 @@
   function openModal({ title, bodyHTML, footerHTML, large, onMount }) {
     const root = document.getElementById('modalRoot');
     if (!root) return;
+    if (!focusBeforeModal) focusBeforeModal = document.activeElement;
     root.innerHTML = `
       <div class="modal-backdrop" id="activeModalBackdrop">
-        <div class="modal-dialog ${large ? 'modal-lg' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="modal-dialog ${large ? 'modal-lg' : ''}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(title)}">
           <div class="modal-header">
             <h2 class="modal-title">${esc(title)}</h2>
             <button type="button" class="btn btn-ghost btn-icon" id="modalCloseBtn" aria-label="Close">${ICONS.close}</button>
@@ -94,6 +105,7 @@
       </div>
     `;
     document.body.style.overflow = 'hidden';
+    setPageInert(true);
     const closeBtn = document.getElementById('modalCloseBtn');
     const backdrop = document.getElementById('activeModalBackdrop');
     if (closeBtn) closeBtn.addEventListener('click', closeModal);
@@ -101,6 +113,8 @@
       if (e.target === backdrop) closeModal();
     });
     if (typeof onMount === 'function') onMount(root);
+    const dialog = root.querySelector('.modal-dialog');
+    if (dialog && !dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
   }
 
   function confirmModal(title, message, confirmLabel, danger) {

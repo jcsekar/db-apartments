@@ -19,7 +19,7 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
 | **Owner Reimbursement Tracking** | If an owner pays a CapEx out-of-pocket, tracks gross paid, optional own-share offset, net reimbursable, payout log with receipt photos, and pending reimbursement balance |
 | **Editable Expense Heads** | Full CRUD (add, rename, change type Maintenance/Capital, pick color, delete unused heads) |
 | **Collections with Date of Receipt** | Tracks Flat, Type (Maintenance / CapEx Share), Month/CapEx, Amount, **Date of Receipt**, Paid By (Owner/Tenant), Mode (`UPI / GPay`, `Bank Transfer`, `Cash`, `Cheque`), Reference & Remarks |
-| **Trustee Balance on Home Page** | Hero card shows **Available Balance with Trustee** with transparent reconciliation (`Opening Balance + Collections − Trustee Expenses − Reimbursements Paid`), plus Pending Reimbursements & Net Free Balance |
+| **Trustee Balance on Home Page** | Hero card shows **Available Balance with Trustee**, the current trustee, and the fixed monthly rate |
 | **Pending Amounts Visible** | Flat Status Strip on Home, Flat Summary with unpaid months & WhatsApp reminder copy button, and Month-by-Month Matrix |
 | **Head-wise Total Expenses** | View both **This Month** AND any **Specified Period** (presets + custom From/To date range), with donut chart & drill-down to bills |
 | **Collection Details for Period** | Filter collections by custom receipt date range, flat, and type, with payment mode split |
