@@ -13,7 +13,7 @@
   const Charts = window.DBACharts;
   const { esc, ICONS, toast, openModal, closeModal, confirmModal, openLightbox, formatKB } = window.DBAUI;
 
-  const HEAD_COLORS = ['#0f766e', '#0284c7', '#4f46e5', '#7c3aed', '#10b981', '#f59e0b', '#ea580c', '#dc2626', '#06b6d4', '#64748b', '#db2777', '#4338ca'];
+  const HEAD_COLORS = ['#2f4fd0', '#0284c7', '#4f46e5', '#7c3aed', '#10b981', '#f59e0b', '#ea580c', '#dc2626', '#06b6d4', '#64748b', '#db2777', '#4338ca'];
 
   const NAV_ITEMS = [
     { id: 'home', label: 'Home', title: 'Home Dashboard', icon: ICONS.home, mobile: true },
@@ -147,7 +147,17 @@
 
   /* -------------------- Navigation & Shell -------------------- */
 
+  // Entrance motion plays when a page is opened, not on every data refresh
+  let enterTimer = null;
+  function playEntrance() {
+    const el = document.getElementById('viewContainer');
+    clearTimeout(enterTimer);
+    el.classList.add('view-enter');
+    enterTimer = setTimeout(() => el.classList.remove('view-enter'), 1300);
+  }
+
   function navigate(viewId) {
+    if (viewId !== state.view) playEntrance();
     state.view = viewId;
     render();
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -220,7 +230,7 @@
     sidebarNav.innerHTML = NAV_ITEMS.map((item) => {
       let badge = '';
       if (item.id === 'pending' && pendingFlatsCount > 0) badge = `<span class="nav-badge">${pendingFlatsCount}</span>`;
-      if (item.id === 'capex' && reimbPendingCount > 0) badge = `<span class="nav-badge" style="background:rgba(99,102,241,0.35);color:#e0e7ff;">${reimbPendingCount}</span>`;
+      if (item.id === 'capex' && reimbPendingCount > 0) badge = `<span class="nav-badge nav-badge-capex">${reimbPendingCount}</span>`;
       return `<button type="button" class="nav-item ${state.view === item.id ? 'active' : ''}" data-nav="${item.id}" ${state.view === item.id ? 'aria-current="page"' : ''}>${item.icon}<span>${item.label}</span>${badge}</button>`;
     }).join('');
 
@@ -293,7 +303,6 @@
       title: 'Unlock Admin Edit Mode',
       bodyHTML: `
         <p class="small muted mt-0">Everyone can view the ledger online. Only the current Admin / Trustee (<strong>${esc(admin.name || 'Trustee')} • ${esc(admin.flatNo || '—')}</strong>) can add, edit, or delete entries.</p>
-        ${admin.pinIsDefault ? `<div class="banner banner-info mb-2"><div class="banner-body">First-time default Admin PIN is <strong>2026</strong>. Please change it immediately in Settings after unlocking.</div></div>` : ''}
         <form id="adminPinForm">
           <div class="field">
             <label for="adminPinInput">Enter Admin PIN</label>
@@ -468,12 +477,64 @@
 
   /* ==================== 1. HOME DASHBOARD ==================== */
 
+  // The building itself: one window per flat, lit when that flat has no dues
+  function renderBuilding(flats) {
+    const spots = {
+      T1: [62, 34], T2: [122, 34],
+      S1: [47, 70], S2: [92, 70], S3: [137, 70],
+      F1: [47, 106], F2: [92, 106], F3: [137, 106]
+    };
+    const clear = flats.filter((f) => f.totalPending <= 0.01).length;
+    const windows = flats.filter((f) => spots[f.flatNo]).map((f) => {
+      const [x, y] = spots[f.flatNo];
+      const lit = f.totalPending <= 0.01;
+      return `<g class="win ${lit ? 'lit' : ''}" data-flat-go="${f.flatNo}"><title>${f.flatNo}: ${lit ? 'all clear' : 'due ' + formatINR(f.totalPending, 0)}</title><rect x="${x}" y="${y}" width="32" height="24" rx="3"/><text x="${x + 16}" y="${y + 16}">${f.flatNo}</text></g>`;
+    }).join('');
+    return `
+      <div class="hero-building">
+        <div class="hero-caption"><strong>${clear} of ${flats.length}</strong> flats all clear</div>
+        <svg viewBox="0 0 216 166" role="img" aria-label="${clear} of ${flats.length} flats have no dues; their windows are lit">
+          <rect x="128" y="8" width="26" height="16" rx="3" fill="#4657a8"/>
+          <path d="M50 24h116v36H50z" fill="#5668bd"/>
+          <path d="M36 60h144v106H36z" fill="#4c5db0"/>
+          <path d="M46 22h124v5H46zM32 60h152v5H32z" fill="#7284d8"/>
+          ${windows}
+          <path d="M94 142a3 3 0 0 1 3-3h22a3 3 0 0 1 3 3v24H94z" fill="#1b2450"/>
+          <circle cx="116" cy="154" r="1.6" fill="#ffb340"/>
+          <path d="M0 166c2-16 10-24 18-24s15 8 17 24zM182 166c1-12 7-18 14-18s13 6 15 18z" fill="#3a4a98"/>
+        </svg>
+      </div>`;
+  }
+
+  // Count the balance up once, on the first open only
+  let balanceShown = false;
+  function countUpBalance(node, value) {
+    if (balanceShown || !node || !(value > 0)) return;
+    balanceShown = true;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const final = node.textContent;
+    const start = performance.now();
+    const length = 700;
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / length);
+      if (t >= 1) { node.textContent = final; return; }
+      node.textContent = formatINR(Math.round(value * (1 - Math.pow(1 - t, 3))), 0);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    setTimeout(() => { node.textContent = final; }, length + 100); // also covers background tabs
+  }
+
   function renderHome(el) {
     const s = Calc.computeTrusteeSummary(state.db);
     const admin = state.db.settings.admin || {};
     const cm = currentMonthISO();
     const cmRange = Calc.getPresetRange('this_month');
     const cmHeadwise = Calc.computeHeadwiseExpenses(state.db, cmRange.from, cmRange.to, 'ALL');
+    const lmRange = Calc.getPresetRange('last_month');
+    const showLastMonth = !cmHeadwise.rows.length;
+    const homeHeadwise = showLastMonth ? Calc.computeHeadwiseExpenses(state.db, lmRange.from, lmRange.to, 'ALL') : cmHeadwise;
+    const homeHeadMonth = formatMonth(showLastMonth ? lmRange.from.slice(0, 7) : cm);
     const headMap = Calc.getHeadMap(state.db);
     const flatMap = Calc.getFlatMap(state.db);
 
@@ -488,7 +549,7 @@
 
     const defaultPinBanner = (state.isAdmin && admin.pinIsDefault) ? `
       <div class="banner banner-warn">
-        <div class="banner-body"><strong>Security Tip:</strong> You are using the default Admin PIN (<code>2026</code>). Change it to your own PIN before publishing online.</div>
+        <div class="banner-body"><strong>Security Tip:</strong> You are still using the default Admin PIN. Change it to your own PIN before publishing online.</div>
         <div class="banner-actions"><button class="btn btn-sm btn-primary" id="homeChangePinBtn">Change PIN</button></div>
       </div>` : '';
 
@@ -506,7 +567,7 @@
       <!-- HERO: Available Balance with Trustee -->
       <section class="hero-card">
         <div class="hero-top">
-          <div>
+          <div class="hero-text">
             <h2 class="hero-label">Available Balance with Trustee</h2>
             <div class="hero-amount">${formatINR(s.trusteeBalance)}</div>
             <div class="hero-sub">
@@ -515,27 +576,32 @@
               <span>${s.pendingSummary.ownerCount} Owners (${s.pendingSummary.tenantCount} Tenants)</span>
             </div>
           </div>
+          ${renderBuilding(s.pendingSummary.flats)}
         </div>
       </section>
 
       <!-- KPI Cards -->
       <section class="kpi-grid">
         <div class="kpi-card accent-danger" role="button" tabindex="0" data-go="pending">
+          <span class="kpi-icon" aria-hidden="true">${ICONS.alert}</span>
           <div class="kpi-label">Maint. Pending</div>
           <div class="kpi-value text-danger">${formatINR(s.pendingSummary.totalMaintPending)}</div>
           <div class="kpi-note">${s.pendingSummary.flats.filter((f) => f.maintPending > 0.01).length} of 8 flats pending</div>
         </div>
         <div class="kpi-card accent-capex" role="button" tabindex="0" data-go="capex">
+          <span class="kpi-icon" aria-hidden="true">${ICONS.capex}</span>
           <div class="kpi-label">CapEx Pending</div>
           <div class="kpi-value text-capex">${formatINR(s.pendingSummary.totalCapexPending)}</div>
           <div class="kpi-note">Owners only • Not tenants</div>
         </div>
         <div class="kpi-card accent-success" role="button" tabindex="0" data-go="collections">
+          <span class="kpi-icon" aria-hidden="true">${ICONS.wallet}</span>
           <div class="kpi-label">${formatMonth(cm)} Collected</div>
           <div class="kpi-value text-success">${formatINR(s.cmCollections)}</div>
           <div class="kpi-note">By date of receipt</div>
         </div>
         <div class="kpi-card accent-warn" role="button" tabindex="0" data-go="reports">
+          <span class="kpi-icon" aria-hidden="true">${ICONS.receipt}</span>
           <div class="kpi-label">${formatMonth(cm)} Expenses</div>
           <div class="kpi-value">${formatINR(s.cmExpenses)}</div>
           <div class="kpi-note">${cmHeadwise.count} bills this month</div>
@@ -576,7 +642,7 @@
                   <span class="flat-occ">${f.occupiedBy === 'Tenant' ? 'Tenant' : 'Owner'}</span>
                 </div>
                 <div class="flat-owner-mini" title="${esc(f.ownerName)}">${esc(f.ownerName)}</div>
-                <div class="flat-status-amt ${f.totalPending <= 0.01 ? 'text-success' : 'text-danger'}">
+                <div class="flat-status-amt">
                   ${f.totalPending <= 0.01 ? 'Clear ✓' : 'Due ' + formatINR(f.totalPending, 0)}
                 </div>
               </button>
@@ -594,8 +660,8 @@
               <div class="card-subtitle">Collections vs Expenses (by date)</div>
             </div>
             <div class="xs" style="display:flex;gap:10px;align-items:center;">
-              <span style="display:inline-flex;align-items:center;gap:4px;"><span class="color-dot" style="background:#0f766e;"></span>Collected</span>
-              <span style="display:inline-flex;align-items:center;gap:4px;"><span class="color-dot" style="background:#f59e0b;"></span>Spent</span>
+              <span style="display:inline-flex;align-items:center;gap:4px;"><span class="color-dot dot-collected"></span>Collected</span>
+              <span style="display:inline-flex;align-items:center;gap:4px;"><span class="color-dot dot-spent"></span>Spent</span>
             </div>
           </div>
           ${Charts.renderMonthlyBarSVG(state.db, s.pendingSummary.months)}
@@ -604,26 +670,26 @@
         <section class="card">
           <div class="card-header">
             <div>
-              <h2 class="card-title">${ICONS.receipt} Head-wise • ${formatMonth(cm)}</h2>
-              <div class="card-subtitle">Open the full report for any other period</div>
+              <h2 class="card-title">${ICONS.receipt} Head-wise • ${homeHeadMonth}</h2>
+              <div class="card-subtitle">${showLastMonth ? `Nothing booked in ${formatMonth(cm)} yet, so showing last month` : 'Open the full report for any other period'}</div>
             </div>
             <button type="button" class="btn btn-sm" data-go="reports">Full Report</button>
           </div>
           <div class="donut-wrap">
-            ${cmHeadwise.rows.length ? Charts.renderDonutSVG(cmHeadwise.rows, cmHeadwise.grandTotal, formatMonth(cm).split(' ')[0]) : ''}
+            ${homeHeadwise.rows.length ? Charts.renderDonutSVG(homeHeadwise.rows, homeHeadwise.grandTotal, homeHeadMonth.split(' ')[0]) : ''}
             <div class="head-legend">
-              ${cmHeadwise.rows.length ? cmHeadwise.rows.slice(0, 5).map((r) => `
+              ${homeHeadwise.rows.length ? homeHeadwise.rows.slice(0, 5).map((r) => `
                 <div class="head-bar-row" role="button" tabindex="0" data-go="reports">
                   <div class="head-bar-top">
                     <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;min-width:0;">
-                      <span class="color-dot" style="background:${r.color};"></span>
+                      <span class="color-dot" style="background:${Charts.headTone(r.color)};"></span>
                       <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</span>
                     </span>
                     <strong class="money">${formatINR(r.total, 0)}</strong>
                   </div>
-                  <div class="progress-track"><div class="progress-fill" style="width:${r.pct}%;background:${r.color};"></div></div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${r.pct}%;background:${Charts.headTone(r.color)};"></div></div>
                 </div>
-              `).join('') : '<div class="empty-inline">No expenses booked for this month yet.</div>'}
+              `).join('') : '<div class="empty-inline">No expenses booked this month or last month.</div>'}
             </div>
           </div>
         </section>
@@ -646,7 +712,7 @@
                       <td class="xs muted">${formatDate(c.receiptDate)}</td>
                       <td><span class="cell-main">${c.flatNo}</span><div class="cell-sub">${esc(flatMap[c.flatNo]?.ownerName || '')}</div></td>
                       <td><span class="badge ${c.type === 'capex' ? 'badge-capex' : 'badge-teal'}">${c.type === 'capex' ? 'CapEx' : formatMonth(c.month)}</span></td>
-                      <td class="text-right fw-700 money text-success">${formatINR(c.amount)}</td>
+                      <td class="text-right fw-700 money">${formatINR(c.amount)}</td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -682,6 +748,7 @@
     `;
 
     el.querySelectorAll('[data-go]').forEach((node) => node.onclick = () => navigate(node.dataset.go));
+    countUpBalance(el.querySelector('.hero-amount'), s.trusteeBalance);
     el.querySelectorAll('[data-flat-go]').forEach((node) => node.onclick = () => openFlatDues(node.dataset.flatGo));
     const qaCol = document.getElementById('qaAddCol'); if (qaCol) qaCol.onclick = () => openCollectionModal();
     const qaExp = document.getElementById('qaAddExp'); if (qaExp) qaExp.onclick = () => openExpenseModal();
@@ -767,7 +834,7 @@
                     </td>
                     <td class="small">${esc(c.paidBy || 'Owner')}${c.paidToFlat ? `<div class="cell-sub" style="color:var(--capex);font-weight:600;">→ To Owner ${esc(c.paidToFlat)}</div>` : ''}</td>
                     <td><div class="small fw-600">${esc(c.mode || '—')}</div>${c.reference ? `<div class="cell-sub">${esc(c.reference)}</div>` : ''}</td>
-                    <td class="text-right fw-800 money text-success">${formatINR(c.amount)}</td>
+                    <td class="text-right fw-800 money">${formatINR(c.amount)}</td>
                     ${state.isAdmin ? `
                       <td class="text-right">
                         <div class="row-actions">
@@ -779,7 +846,7 @@
                 `;
               }).join('') : `<tr><td colspan="${state.isAdmin ? 9 : 8}" class="empty-inline">No collections match this period/filter.</td></tr>`}
             </tbody>
-            ${res.items.length ? `<tfoot><tr><td colspan="7">Total (${res.count} receipts)</td><td class="text-right money text-success">${formatINR(res.total)}</td>${state.isAdmin ? '<td></td>' : ''}</tr></tfoot>` : ''}
+            ${res.items.length ? `<tfoot><tr><td colspan="7">Total (${res.count} receipts)</td><td class="text-right money">${formatINR(res.total)}</td>${state.isAdmin ? '<td></td>' : ''}</tr></tfoot>` : ''}
           </table>
         </div>
       </section>
@@ -1107,7 +1174,7 @@
                 return `
                   <tr>
                     <td class="fw-600" style="white-space:nowrap;">${formatDate(e.date)}</td>
-                    <td><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;"><span class="color-dot" style="background:${h.color};"></span>${esc(h.name)}</span></td>
+                    <td><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;"><span class="color-dot" style="background:${Charts.headTone(h.color)};"></span>${esc(h.name)}</span></td>
                     <td>
                       <div class="cell-main">${esc(e.description)}</div>
                       <div class="cell-sub">${[e.vendor ? esc(e.vendor) : '', e.reference ? 'Ref: ' + esc(e.reference) : ''].filter(Boolean).join(' • ')}</div>
@@ -1247,12 +1314,12 @@
 
           <!-- Capital Expenditure Toggle -->
           <div style="padding:12px;border-radius:12px;background:var(--capex-soft);border:1px solid var(--capex-border);">
-            <label class="checkbox-row" style="color:#312e81;">
+            <label class="checkbox-row" style="color:var(--capex-hover);">
               <input type="checkbox" id="efIsCapital" ${e.isCapital ? 'checked' : ''} />
               <span>Capital Expenditure — Share equally by OWNERS only (NOT Tenants)</span>
             </label>
             <div id="efCapexOptions" class="mt-2 ${e.isCapital ? '' : 'hidden'}">
-              <div class="xs fw-700 mb-1" style="color:#312e81;">Participating Owner Flats:</div>
+              <div class="xs fw-700 mb-1" style="color:var(--capex-hover);">Participating Owner Flats:</div>
               <div class="flat-check-grid" id="efOwnerGrid">
                 ${FLAT_NOS.map((f) => {
                   const chk = (e.ownerFlats || FLAT_NOS).includes(f);
@@ -1290,7 +1357,7 @@
               <input type="checkbox" id="efOffsetShare" ${e.offsetPayerShare !== false ? 'checked' : ''} />
               <span>Auto-offset each paying owner's own CapEx share</span>
             </label>
-            <div class="xs mt-1" id="efReimbPreview" style="color:#92400e;font-weight:600;"></div>
+            <div class="xs mt-1" id="efReimbPreview" style="color:var(--warn);font-weight:600;"></div>
           </div>
 
           <!-- Bill Photo Upload -->
@@ -1630,7 +1697,7 @@
                               <td class="small">Trustee • ${esc(p.mode)}</td>
                               <td class="small">${esc(p.reference || '—')}${p.remarks ? `<div class="cell-sub">${esc(p.remarks)}</div>` : ''}</td>
                               <td>${renderBillBadge(p.billImages, `Reimbursement ${or.flatNo}`)}</td>
-                              <td class="text-right fw-700 money text-success">${formatINR(p.amount)}</td>
+                              <td class="text-right fw-700 money">${formatINR(p.amount)}</td>
                               ${state.isAdmin ? `<td class="text-right"><button class="btn btn-sm btn-icon btn-danger-outline" data-del-reimb="${p.id}" title="Delete payout">${ICONS.trash}</button></td>` : ''}
                             </tr>
                           `).join('')}
@@ -1640,7 +1707,7 @@
                               <td class="small"><span class="badge badge-teal">Direct from ${esc(dc.flatNo)}</span> • ${esc(dc.mode)}</td>
                               <td class="small">${esc(dc.reference || '—')}${dc.remarks ? `<div class="cell-sub">${esc(dc.remarks)}</div>` : ''}</td>
                               <td class="xs muted">Direct transfer</td>
-                              <td class="text-right fw-700 money text-success">${formatINR(dc.amount)}</td>
+                              <td class="text-right fw-700 money">${formatINR(dc.amount)}</td>
                               ${state.isAdmin ? '<td></td>' : ''}
                             </tr>
                           `).join('')}
@@ -1859,7 +1926,7 @@
                     <td class="fw-800">${f.flatNo}</td>
                     <td><div class="cell-main">${esc(f.ownerName)}</div><div class="cell-sub">${f.tenantName ? 'Tenant: ' + esc(f.tenantName) : (f.occupiedBy === 'Tenant' ? 'Tenant (name not added)' : 'Owner occupied')}</div></td>
                     ${f.monthRows.map((mr) => `
-                      <td><div class="mx-cell ${mr.status === 'Paid' ? 'mx-paid' : mr.status === 'Partial' ? 'mx-partial' : 'mx-pending'}">${mr.status === 'Paid' ? 'Paid ✓' : 'Due ' + formatINR(mr.pending, 0)}</div></td>
+                      <td><div class="mx-cell ${mr.status === 'Paid' ? 'mx-paid' : mr.status === 'Partial' ? 'mx-partial' : 'mx-pending'}">${mr.status === 'Paid' ? 'Paid <span class="tick">✓</span>' : 'Due ' + formatINR(mr.pending, 0)}</div></td>
                     `).join('')}
                     <td class="text-right fw-800 money ${f.maintPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(f.maintPending)}</td>
                   </tr>
@@ -1869,6 +1936,7 @@
           </div>
         </section>
       `}
+      <p class="small muted">A month or CapEx share with less than ${formatINR(Calc.SMALL_DUE_LIMIT)} left to pay counts as paid.</p>
     `;
 
     el.querySelectorAll('[data-ptab]').forEach((b) => { b.onclick = () => { state.pendingTab = b.dataset.ptab; render(); }; });
@@ -1956,10 +2024,10 @@
                 ${pHW.rows.length ? pHW.rows.map((r) => `
                   <div class="head-bar-row" role="button" tabindex="0" data-drill-head="${r.headId}">
                     <div class="head-bar-top">
-                      <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;"><span class="color-dot" style="background:${r.color};"></span>${esc(r.name)}</span>
+                      <span style="display:inline-flex;align-items:center;gap:7px;font-weight:600;"><span class="color-dot" style="background:${Charts.headTone(r.color)};"></span>${esc(r.name)}</span>
                       <span class="money"><strong>${formatINR(r.total)}</strong> <span class="xs muted">(${r.pct}%)</span></span>
                     </div>
-                    <div class="progress-track"><div class="progress-fill" style="width:${r.pct}%;background:${r.color};"></div></div>
+                    <div class="progress-track"><div class="progress-fill" style="width:${r.pct}%;background:${Charts.headTone(r.color)};"></div></div>
                   </div>
                 `).join('') : '<div class="empty-inline">No expenses in this period.</div>'}
               </div>
@@ -1981,7 +2049,7 @@
                 <tbody>
                   ${cmHW.rows.length ? cmHW.rows.map((r) => `
                     <tr>
-                      <td><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;"><span class="color-dot" style="background:${r.color};"></span>${esc(r.name)}</span></td>
+                      <td><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600;"><span class="color-dot" style="background:${Charts.headTone(r.color)};"></span>${esc(r.name)}</span></td>
                       <td class="small muted">${r.count}</td>
                       <td class="text-right fw-700 money">${formatINR(r.total)}</td>
                       <td class="text-right small muted">${r.pct}%</td>
@@ -2002,7 +2070,7 @@
               <tbody>
                 ${pHW.rows.length ? pHW.rows.map((r) => `
                   <tr style="cursor:pointer;" data-drill-head="${r.headId}">
-                    <td><span style="display:inline-flex;align-items:center;gap:7px;font-weight:700;"><span class="color-dot" style="background:${r.color};"></span>${esc(r.name)}</span></td>
+                    <td><span style="display:inline-flex;align-items:center;gap:7px;font-weight:700;"><span class="color-dot" style="background:${Charts.headTone(r.color)};"></span>${esc(r.name)}</span></td>
                     <td><span class="badge ${r.type === 'Capital' ? 'badge-capex' : 'badge-neutral'}">${r.type}</span></td>
                     <td>${r.count}</td>
                     <td class="text-right money">${formatINR(r.trusteePaid)}</td>
@@ -2040,11 +2108,11 @@
                     <td><span class="badge ${c.type === 'capex' ? 'badge-capex' : 'badge-teal'}">${c.type === 'capex' ? 'CapEx Share' : formatMonth(c.month)}</span></td>
                     <td class="small">${esc(c.paidBy)}</td>
                     <td class="small">${esc(c.mode)} ${c.reference ? `• <span class="muted">${esc(c.reference)}</span>` : ''}</td>
-                    <td class="text-right fw-800 money text-success">${formatINR(c.amount)}</td>
+                    <td class="text-right fw-800 money">${formatINR(c.amount)}</td>
                   </tr>
                 `).join('') : '<tr><td colspan="8" class="empty-inline">No collections in this period.</td></tr>'}
               </tbody>
-              ${pCol.items.length ? `<tfoot><tr><td colspan="7">Total Collected (${pCol.count} receipts)</td><td class="text-right money text-success">${formatINR(pCol.total)}</td></tr></tfoot>` : ''}
+              ${pCol.items.length ? `<tfoot><tr><td colspan="7">Total Collected (${pCol.count} receipts)</td><td class="text-right money">${formatINR(pCol.total)}</td></tr></tfoot>` : ''}
             </table>
           </div>
         </section>
@@ -2107,10 +2175,10 @@
     el.innerHTML = `
       ${!state.isAdmin ? `
         <div class="banner banner-info">
-          <div class="banner-body"><strong>Read-Only View:</strong> Unlock <strong>Admin Mode</strong> (default PIN: <code>2026</code>) to edit Owner names, Tenant names, phone numbers, and occupancy status.</div>
+          <div class="banner-body"><strong>Read-Only View:</strong> Unlock <strong>Admin Mode</strong> to edit Owner names, Tenant names, phone numbers, and occupancy status.</div>
           <div class="banner-actions"><button type="button" class="btn btn-sm btn-primary" id="flatsUnlockBtn">${ICONS.unlock}<span>Unlock Admin to Edit</span></button></div>
         </div>` : `
-        <div class="banner banner-success">
+        <div class="banner banner-info">
           <div class="banner-body"><strong>Admin Edit Mode Active:</strong> Click any flat row or its <strong>Edit</strong> button to update the Owner name, Tenant name, phone numbers, or occupancy.</div>
           <div class="banner-actions"><button type="button" class="btn btn-sm btn-primary" id="flatsBulkEditBtn">${ICONS.edit}<span>Edit All 8 Flats</span></button></div>
         </div>`}
@@ -2142,7 +2210,7 @@
                   <td><span class="badge badge-neutral" style="font-size:13px;padding:4px 10px;">${f.flatNo}</span></td>
                   <td><div class="cell-main">${esc(f.ownerName)}</div>${f.ownerPhone ? `<div class="cell-sub">${esc(f.ownerPhone)}</div>` : ''}</td>
                   <td>${f.tenantName ? `<div class="cell-main">${esc(f.tenantName)}</div>${f.tenantPhone ? `<div class="cell-sub">${esc(f.tenantPhone)}</div>` : ''}` : (f.occupiedBy === 'Tenant' ? '<span class="xs muted">Name not added</span>' : '<span class="muted small">—</span>')}</td>
-                  <td><span class="badge ${f.occupiedBy === 'Tenant' ? 'badge-warn' : 'badge-success'}">${f.occupiedBy === 'Tenant' ? 'Tenant' : 'Owner'}</span></td>
+                  <td><span class="badge ${f.occupiedBy === 'Tenant' ? 'badge-teal' : 'badge-neutral'}">${f.occupiedBy === 'Tenant' ? 'Tenant' : 'Owner'}</span></td>
                   <td class="text-right fw-700 money ${f.maintPending > 0.01 ? 'text-danger' : 'text-success'}">${formatINR(f.maintPending)}</td>
                   <td class="text-right fw-700 money ${f.capexPending > 0.01 ? 'text-capex' : 'muted'}">${formatINR(f.capexPending)}</td>
                   <td class="text-right fw-700 money ${f.reimbReceivable > 0.01 ? 'text-warn' : 'muted'}">${f.reimbReceivable > 0.01 ? formatINR(f.reimbReceivable) : '—'}</td>
@@ -2317,7 +2385,7 @@
             <h2 class="card-title">${ICONS.shield} Admin / Trustee (6-Month Rotation)</h2>
             <span class="badge badge-teal">Active</span>
           </div>
-          <div style="padding:12px;border-radius:12px;background:var(--surface-tint);border:1px solid #99f6e4;margin-bottom:12px;">
+          <div class="trustee-box">
             <div class="fw-800" style="font-size:16px;">${esc(adm.name || '—')} <span class="badge badge-neutral">${esc(adm.flatNo || '—')}</span></div>
             <div class="small muted mt-1">${adm.phone ? esc(adm.phone) + ' • ' : ''}Term Start: <strong>${formatDate(adm.termStartDate)}</strong></div>
             <div class="small mt-1">Next Rotation: <strong>${formatDate(adm.nextRotationDate)}</strong> (Every ${adm.rotationMonths || 6} months)</div>
@@ -2403,7 +2471,7 @@
           <div style="display:flex;flex-wrap:wrap;gap:6px;">
             ${(state.db.expenseHeads || []).filter((h) => h.active !== false).map((h) => `
               <span class="badge ${h.type === 'Capital' ? 'badge-capex' : 'badge-neutral'}">
-                <span class="color-dot" style="background:${h.color};width:8px;height:8px;"></span>${esc(h.name)}
+                <span class="color-dot" style="background:${Charts.headTone(h.color)};width:8px;height:8px;"></span>${esc(h.name)}
               </span>
             `).join('')}
           </div>
@@ -2519,7 +2587,7 @@
               <option value="Maintenance">Maintenance</option>
               <option value="Capital">Capital (Owners Only)</option>
             </select>
-            <input type="color" id="nhColor" value="#0f766e" style="width:42px;height:38px;border:1px solid var(--border-strong);border-radius:8px;cursor:pointer;background:#fff;" title="Pick badge color" />
+            <input type="color" id="nhColor" value="#2f4fd0" style="width:42px;height:38px;border:1px solid var(--border-strong);border-radius:8px;cursor:pointer;background:#fff;" title="Pick badge color" />
             <button type="submit" class="btn btn-primary btn-sm">${ICONS.plus}<span>Add Head</span></button>
           </form>
           <div class="table-wrap">
@@ -2528,7 +2596,7 @@
               <tbody>
                 ${heads.map((h) => `
                   <tr>
-                    <td><input type="color" value="${h.color || '#0f766e'}" data-hcolor="${h.id}" style="width:32px;height:28px;border:0;background:transparent;cursor:pointer;" /></td>
+                    <td><input type="color" value="${Charts.headTone(h.color)}" data-hcolor="${h.id}" style="width:32px;height:28px;border:0;background:transparent;cursor:pointer;" /></td>
                     <td><input type="text" class="input" style="padding:5px 8px;" value="${esc(h.name)}" data-hname="${h.id}" /></td>
                     <td>
                       <select class="select" style="padding:5px 8px;" data-htype="${h.id}">
@@ -2800,6 +2868,7 @@
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
 
+    playEntrance();
     render();
 
     // Always auto-sync from Google Sheets when refreshed/loaded online

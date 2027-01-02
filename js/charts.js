@@ -4,6 +4,12 @@
 
   const { formatINR, formatMonthShort } = global.DBAData;
 
+  // Two heads were seeded with the old theme's teal and indigo; show them in the current palette
+  const RETONED = { '#0f766e': '#2f4fd0', '#4338ca': '#7b3f9c' };
+  function headTone(color) {
+    return RETONED[String(color || '#0f766e').toLowerCase()] || color;
+  }
+
   function renderDonutSVG(rows, grandTotal, centerLabel) {
     const size = 210;
     const stroke = 28;
@@ -15,9 +21,9 @@
     if (!rows || !rows.length || grandTotal <= 0) {
       return `
         <svg viewBox="0 0 ${size} ${size}" class="donut-svg" role="img" aria-label="No expenses">
-          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e2e8f0" stroke-width="${stroke}" />
-          <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="12" fill="#64748b" font-weight="600">${centerLabel || 'Total'}</text>
-          <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="18" fill="#0f172a" font-weight="800">₹0</text>
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e3e6ef" stroke-width="${stroke}" />
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="12" fill="#5f6885" font-weight="600">${centerLabel || 'Total'}</text>
+          <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="18" fill="#151b36" font-weight="800">₹0</text>
         </svg>
       `;
     }
@@ -26,17 +32,17 @@
     const segments = rows.map((row) => {
       const frac = row.total / grandTotal;
       const dash = frac * circ;
-      const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${row.color || '#0f766e'}" stroke-width="${stroke}" stroke-dasharray="${dash.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${row.name}: ${formatINR(row.total)} (${row.pct}%)</title></circle>`;
+      const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${headTone(row.color)}" stroke-width="${stroke}" stroke-dasharray="${dash.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${row.name}: ${formatINR(row.total)} (${row.pct}%)</title></circle>`;
       offset += dash;
       return seg;
     }).join('');
 
     return `
       <svg viewBox="0 0 ${size} ${size}" class="donut-svg" role="img" aria-label="Head-wise expense chart">
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#f1f5f9" stroke-width="${stroke}" />
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e7eaf3" stroke-width="${stroke}" />
         ${segments}
-        <text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="11.5" fill="#64748b" font-weight="600">${centerLabel || 'Total Spent'}</text>
-        <text x="${cx}" y="${cy + 15}" text-anchor="middle" font-size="17" fill="#0f172a" font-weight="800">${formatINR(grandTotal, 0)}</text>
+        <text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="11.5" fill="#5f6885" font-weight="600">${centerLabel || 'Total Spent'}</text>
+        <text x="${cx}" y="${cy + 15}" text-anchor="middle" font-size="17" fill="#151b36" font-weight="800">${formatINR(grandTotal, 0)}</text>
       </svg>
     `;
   }
@@ -77,8 +83,8 @@
       const val = maxVal * t;
       const lbl = val < 1000 ? `₹${Math.round(val)}` : `₹${Number((val / 1000).toFixed(2))}k`;
       return `
-        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3 3" />
-        <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#64748b">${lbl}</text>
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e3e6ef" stroke-dasharray="3 3" />
+        <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#5f6885">${lbl}</text>
       `;
     }).join('');
 
@@ -90,13 +96,13 @@
       const ey = padT + chartH - eh;
       return `
         <g>
-          <rect x="${(cx - barW - 2).toFixed(1)}" y="${cy.toFixed(1)}" width="${barW.toFixed(1)}" height="${ch.toFixed(1)}" rx="5" fill="#0f766e">
+          <rect x="${(cx - barW - 2).toFixed(1)}" y="${cy.toFixed(1)}" width="${barW.toFixed(1)}" height="${ch.toFixed(1)}" rx="5" class="chart-bar" fill="#2f4fd0">
             <title>${d.label} Collections: ${formatINR(d.col)}</title>
           </rect>
-          <rect x="${(cx + 2).toFixed(1)}" y="${ey.toFixed(1)}" width="${barW.toFixed(1)}" height="${eh.toFixed(1)}" rx="5" fill="#f59e0b">
+          <rect x="${(cx + 2).toFixed(1)}" y="${ey.toFixed(1)}" width="${barW.toFixed(1)}" height="${eh.toFixed(1)}" rx="5" class="chart-bar" fill="#ffb340">
             <title>${d.label} Expenses: ${formatINR(d.exp)}</title>
           </rect>
-          <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">${d.label}</text>
+          <text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="11" font-weight="600" fill="#414a68">${d.label}</text>
         </g>
       `;
     }).join('');
@@ -109,5 +115,5 @@
     `;
   }
 
-  global.DBACharts = { renderDonutSVG, renderMonthlyBarSVG };
+  global.DBACharts = { headTone, renderDonutSVG, renderMonthlyBarSVG };
 })(window);

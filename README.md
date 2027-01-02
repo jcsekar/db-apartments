@@ -24,7 +24,7 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
 | **Head-wise Total Expenses** | View both **This Month** AND any **Specified Period** (presets + custom From/To date range), with donut chart & drill-down to bills |
 | **Collection Details for Period** | Filter collections by custom receipt date range, flat, and type, with payment mode split |
 | **Bill Image Upload (Visible to All)** | Camera/file upload with client-side JPEG compression; everyone can view full-size receipts in a zoomable Lightbox |
-| **Public Read-Only + Admin Edit** | Opens in Read-Only Resident View. Admin unlocks via PIN (default first-time PIN: `2026` — change immediately in Settings!) |
+| **Public Read-Only + Admin Edit** | Opens in Read-Only Resident View. Admin unlocks via PIN (change the first-time PIN in Settings before sharing the app) |
 | **6-Month Admin Rotation** | Built-in **Admin / Trustee Rotation** tracker with countdown banner, Handover Admin workflow, and past admin tenure history |
 | **Excel Download (`.xlsx`)** | Exports 8 formatted sheets: Summary, Flats & Pending, Collections, Expenses, Head-wise Summary, CapEx & Reimbursements, Pending Matrix, and Admin History |
 | **Online & Offline Sync** | **Zero-script Read-Only Google Sheets Sync:** reads human-readable tabs (`Settings`, `Flats`, `Heads`, `Collections`, `Expenses`, `Reimbursements`, `AdminHistory`) directly from the public Google Sheet via `gviz/tq`, with offline caching and `.xlsx` Sheet template download |
@@ -34,7 +34,7 @@ A modern, **mobile + desktop**, **online + offline** Progressive Web App (PWA) f
 ## First-Time Setup & Going Live for All Residents
 
 1. Open the app on Mobile or Desktop and tap **Admin** (top-right).
-2. Enter the default first-time PIN: **`2026`**.
+2. Enter the first-time Admin PIN.
 3. Go to **Settings**:
    - **Change Admin PIN** immediately.
    - Click **Start Fresh (Clear Sample Data)** when you're ready to enter real numbers.

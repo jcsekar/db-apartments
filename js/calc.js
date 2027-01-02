@@ -8,6 +8,14 @@
     return Math.round((Number(n) || 0) * 100) / 100;
   }
 
+  // A share or month with less than this left to pay counts as paid
+  const SMALL_DUE_LIMIT = 10;
+
+  function pendingAfter(due, settled) {
+    const left = round2(due - settled);
+    return left < SMALL_DUE_LIMIT ? 0 : left;
+  }
+
   function getRateForMonth(db, ym) {
     const history = (db.rateHistory || []).slice().sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
     let rate = Number(db.settings?.defaultMonthlyAmount) || 2500;
@@ -93,7 +101,7 @@
           .reduce((s, c) => s + (Number(c.amount) || 0), 0)
       );
       const settled = round2(cashPaid + offsetAmount);
-      const pending = Math.max(0, round2(due - settled));
+      const pending = pendingAfter(due, settled);
       const status = pending <= 0.01 ? (offsetAmount > 0 && cashPaid === 0 ? 'Offset' : 'Paid') : (settled > 0 ? 'Partial' : 'Pending');
       return {
         flatNo,
@@ -223,7 +231,7 @@
       const monthRows = months.map((ym) => {
         const due = getRateForMonth(db, ym);
         const paid = maintPaidLookup[`${flat.flatNo}__${ym}`] || 0;
-        const pending = Math.max(0, round2(due - paid));
+        const pending = pendingAfter(due, paid);
         const status = pending <= 0.01 ? 'Paid' : (paid > 0 ? 'Partial' : 'Pending');
         return { month: ym, due, paid, pending, status };
       });
@@ -503,6 +511,7 @@
   }
 
   global.DBACalc = {
+    SMALL_DUE_LIMIT,
     round2,
     getRateForMonth,
     getCurrentRate,

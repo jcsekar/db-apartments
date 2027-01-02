@@ -1,4 +1,4 @@
-const CACHE_NAME = 'db-apartments-v1.5.0';
+const CACHE_NAME = 'db-apartments-v1.8.0';
 const APP_SHELL = [
   './',
   './index.html',
